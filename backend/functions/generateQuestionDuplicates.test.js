@@ -57,9 +57,9 @@ const { buildQuestionPrompt } = require('./questionPrompt');
 const { PAUSE_ENV } = require('./generationPause');
 const { CAP_ENV } = require('./scheduledGenerationCap');
 
-// A unit vector at `degrees`; two of them have cosine cos(difference).
 const SCHEDULED = { source: 'cron_deficit' };
 
+// A unit vector at `degrees`; two of them have cosine cos(difference).
 const at = (degrees) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
 
 const EXISTING = { id: 7, question_text: 'existing question', correct_answer: 'existing answer', embedding: at(0) };

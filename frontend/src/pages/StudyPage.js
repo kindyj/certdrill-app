@@ -211,7 +211,13 @@ function Study() {
         return;
       }
       if (!res.ok) throw new Error(`Server returned status: ${res.status}`);
-      await res.json();
+      // The route answers 200 with an `error` when it made nothing, for example
+      // when the new question repeated one the topic already has.
+      const data = await res.json();
+      if (data.error) {
+        alert(`${data.error}. No question was added; please try again.`);
+        return;
+      }
       const qRes = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`);
       if (qRes.ok) setQuestions(await qRes.json());
     } catch (err) {

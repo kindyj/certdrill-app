@@ -37,9 +37,9 @@ async function findDuplicate({ questionEmbedding, correctAnswer, existingQuestio
         questionSimilarity: c.questionSimilarity,
         answerSimilarity: cosineSimilarity(candidateAnswer, existingAnswers[i]),
     }));
-    const match = compared.find((c) => c.answerSimilarity >= ANSWER_SIMILARITY_THRESHOLD);
+    const matchIndex = compared.findIndex((c) => c.answerSimilarity >= ANSWER_SIMILARITY_THRESHOLD);
     return {
-        duplicateOf: match ? existingQuestions.find((q) => q.id === match.id) : null,
+        duplicateOf: matchIndex === -1 ? null : closeInWording[matchIndex].question,
         compared,
     };
 }
