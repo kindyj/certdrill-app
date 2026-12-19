@@ -9,7 +9,7 @@ function PrivacyPage() {
                 <div className="privacy-eyebrow">Legal</div>
                 <h1 className="privacy-title">Privacy Policy</h1>
                 <p className="privacy-meta">
-                    <strong>CertDrill</strong> · Effective date: February 26, 2026 · Last updated: February 26, 2026
+                    <strong>CertDrill</strong> · Effective date: February 26, 2026 · Last updated: December 19, 2026
                 </p>
 
                 <section className="privacy-section">
@@ -30,7 +30,8 @@ function PrivacyPage() {
                     <p>If you post a comment on a question or submit feedback through the feedback form, the content of that submission is stored in our database.</p>
 
                     <h3 className="privacy-h3">Usage data</h3>
-                    <p>We do not run analytics trackers or advertising pixels. We do not collect IP addresses, device fingerprints, or browsing behaviour beyond what is described above.</p>
+                    <p>We run Microsoft Azure Application Insights in your browser to understand how the site is used and to find errors. It records the pages you open (including when you move between pages within the site), errors and unhandled failures in the page, and the requests the site makes to our servers, such as how long they took and whether they failed. Each record carries technical details about your browser and device, such as browser type, operating system, and screen size, and the address of the page. The service may also record your IP address, or an approximate location derived from it. To tell visits and sessions apart, it may set cookies or store a random identifier in your browser; this identifier is not linked to your name or email address. We do not use this data for advertising.</p>
+                    <p>We do not run advertising pixels.</p>
                 </section>
 
                 <section className="privacy-section">
@@ -65,20 +66,25 @@ function PrivacyPage() {
                                     <td>Account identity, all app data at rest</td>
                                 </tr>
                                 <tr>
+                                    <td><strong>Microsoft Azure Application Insights</strong></td>
+                                    <td>Site usage and error monitoring</td>
+                                    <td>Pages viewed, errors, request timings, browser and device details, a random visitor identifier, and possibly your IP address</td>
+                                </tr>
+                                <tr>
                                     <td><strong>OpenAI</strong></td>
                                     <td>Question generation and answer grading</td>
                                     <td>Question text and your submitted answers</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Google / YouTube</strong></td>
-                                    <td>Relevant video suggestions</td>
-                                    <td>No personal data — only topic keywords</td>
+                                    <td>Relevant video suggestions and embedded video players</td>
+                                    <td>Only topic keywords are sent when we look up videos. Videos are embedded using YouTube's privacy-enhanced mode (youtube-nocookie.com). Your browser contacts Google when a video player is shown, so Google receives your IP address and browser details, and any video you play is subject to Google's privacy policy</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
 
-                    <p>Each provider has their own privacy policy. OpenAI's policy is at <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener noreferrer">openai.com/policies/privacy-policy</a>. Microsoft's is at <a href="https://privacy.microsoft.com" target="_blank" rel="noopener noreferrer">privacy.microsoft.com</a>.</p>
+                    <p>Each provider has their own privacy policy. OpenAI's policy is at <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener noreferrer">openai.com/policies/privacy-policy</a>. Microsoft's is at <a href="https://privacy.microsoft.com" target="_blank" rel="noopener noreferrer">privacy.microsoft.com</a>. Google's is at <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">policies.google.com/privacy</a>.</p>
                 </section>
 
                 <section className="privacy-section">
