@@ -18,22 +18,30 @@ const ANSWER_SIMILARITY_THRESHOLD = 0.65;
  * @param {Array<{id, correct_answer, embedding}>} args.existingQuestions - the questions to compare against
  * @param {(texts: string[]) => Promise<number[][]>} args.embedTexts - returns one embedding per text, in order.
  *   Called at most once, and only when some existing question's wording is close.
- * @returns {Promise<object|null>} the existing question the candidate repeats, or null
+ * @returns {Promise<{duplicateOf: object|null, compared: Array<{id, questionSimilarity, answerSimilarity}>}>}
+ *   `duplicateOf` is the existing question the candidate repeats, or null. `compared`
+ *   lists every existing question whose wording was close, with both similarities.
  */
 async function findDuplicate({ questionEmbedding, correctAnswer, existingQuestions, embedTexts }) {
-    const closeInWording = existingQuestions.filter((q) =>
-        Array.isArray(q.embedding)
-        && cosineSimilarity(questionEmbedding, q.embedding) >= QUESTION_SIMILARITY_THRESHOLD
-    );
-    if (closeInWording.length === 0) return null;
+    const closeInWording = existingQuestions
+        .filter((q) => Array.isArray(q.embedding))
+        .map((q) => ({ question: q, questionSimilarity: cosineSimilarity(questionEmbedding, q.embedding) }))
+        .filter((c) => c.questionSimilarity >= QUESTION_SIMILARITY_THRESHOLD);
+    if (closeInWording.length === 0) return { duplicateOf: null, compared: [] };
 
     const [candidateAnswer, ...existingAnswers] = await embedTexts(
-        [correctAnswer, ...closeInWording.map((q) => q.correct_answer)].map(String)
+        [correctAnswer, ...closeInWording.map((c) => c.question.correct_answer)].map(String)
     );
-    const match = closeInWording.find((q, i) =>
-        cosineSimilarity(candidateAnswer, existingAnswers[i]) >= ANSWER_SIMILARITY_THRESHOLD
-    );
-    return match || null;
+    const compared = closeInWording.map((c, i) => ({
+        id: c.question.id,
+        questionSimilarity: c.questionSimilarity,
+        answerSimilarity: cosineSimilarity(candidateAnswer, existingAnswers[i]),
+    }));
+    const match = compared.find((c) => c.answerSimilarity >= ANSWER_SIMILARITY_THRESHOLD);
+    return {
+        duplicateOf: match ? existingQuestions.find((q) => q.id === match.id) : null,
+        compared,
+    };
 }
 
 module.exports = { findDuplicate, QUESTION_SIMILARITY_THRESHOLD, ANSWER_SIMILARITY_THRESHOLD };

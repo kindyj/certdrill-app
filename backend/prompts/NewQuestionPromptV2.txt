@@ -33,5 +33,5 @@ Use this JSON structure (and nothing else):
   "key_terms": [{ "term": "...", "definition": "..." }]
 }
 
-Questions already in the bank for this topic, each with its correct answer:
+Questions to avoid for this topic, each with its correct answer:
 {{existingQuestionsText}}

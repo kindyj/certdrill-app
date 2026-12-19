@@ -58,6 +58,8 @@ const { PAUSE_ENV } = require('./generationPause');
 const { CAP_ENV } = require('./scheduledGenerationCap');
 
 // A unit vector at `degrees`; two of them have cosine cos(difference).
+const SCHEDULED = { source: 'cron_deficit' };
+
 const at = (degrees) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
 
 const EXISTING = { id: 7, question_text: 'existing question', correct_answer: 'existing answer', embedding: at(0) };
@@ -84,7 +86,7 @@ const createPool = (existing = [EXISTING]) => {
             if (/FROM topics/.test(text)) return { rows: [{ id: 1, name: 'Topic One' }] };
             if (/FROM questions/.test(text)) return { rows: existing };
             if (/INSERT INTO questions/.test(text)) {
-                const row = { id: 100 + pool.inserted.length, question_text: params[0], correct_answer: params[2] };
+                const row = { id: 100 + pool.inserted.length, question_text: params[0], correct_answer: params[2], embedding: params[5] };
                 pool.inserted.push(row);
                 return { rows: [row] };
             }
@@ -126,11 +128,11 @@ test('the test vectors sit on the sides of the thresholds their names claim', ()
     assert.ok(cosine(vectors['answer just under'], at(0)) < ANSWER_SIMILARITY_THRESHOLD);
 });
 
-test('a candidate close in wording with the same answer is replaced by a second attempt', async () => {
+test('a scheduled job: a candidate close in wording with the same answer is replaced by a second attempt', async () => {
     modelScript = [candidate('close wording', 'same answer'), candidate('far wording', 'different answer')];
     const pool = createPool();
 
-    const row = await generateQuestion(pool, 1);
+    const row = await generateQuestion(pool, 1, SCHEDULED);
 
     assert.equal(calls.prompts.length, 2, 'one retry');
     assert.equal(pool.inserted.length, 1);
@@ -139,13 +141,13 @@ test('a candidate close in wording with the same answer is replaced by a second 
 
 test('the second attempt is told what the first one produced', async () => {
     modelScript = [candidate('close wording', 'same answer'), candidate('far wording', 'different answer')];
-    await generateQuestion(createPool(), 1);
+    await generateQuestion(createPool(), 1, SCHEDULED);
 
     assert.doesNotMatch(calls.prompts[0], /close wording/);
     assert.match(calls.prompts[1], /Question: close wording\n {2}Correct answer: same answer/);
 });
 
-test('two repeats in a row: too_similar, nothing stored, no third attempt', async () => {
+test('a scheduled job: two repeats in a row are too_similar, nothing stored, no third attempt', async () => {
     modelScript = [
         candidate('close wording', 'same answer'),
         candidate('also close wording', 'same answer'),
@@ -153,7 +155,7 @@ test('two repeats in a row: too_similar, nothing stored, no third attempt', asyn
     ];
     const pool = createPool();
 
-    await assert.rejects(() => generateQuestion(pool, 1), { message: 'too_similar' });
+    await assert.rejects(() => generateQuestion(pool, 1, SCHEDULED), { message: 'too_similar' });
 
     assert.equal(calls.prompts.length, 2);
     assert.equal(pool.inserted.length, 0);
@@ -188,7 +190,7 @@ test('answers are embedded in one call: the candidate first, then each close que
 
 test('just over both thresholds is a repeat', async () => {
     modelScript = [candidate('wording just over', 'answer just over'), candidate('far wording', 'different answer')];
-    const row = await generateQuestion(createPool(), 1);
+    const row = await generateQuestion(createPool(), 1, SCHEDULED);
     assert.equal(row.question_text, 'far wording');
 });
 
@@ -224,26 +226,137 @@ test('a scheduled call that retries still records one usage row', async () => {
     assert.equal(pool.usage.length, 1);
 });
 
+test("a user's request gets one attempt: a repeat is too_similar after a single model call", async () => {
+    modelScript = [candidate('close wording', 'same answer'), candidate('far wording', 'different answer')];
+    const pool = createPool();
+
+    await assert.rejects(() => generateQuestion(pool, 1), { message: 'too_similar' });
+
+    assert.equal(calls.prompts.length, 1);
+    assert.equal(pool.inserted.length, 0);
+});
+
+test('the model is shown the questions the topic already has, with their answers', async () => {
+    modelScript = [candidate('far wording', 'different answer')];
+    await generateQuestion(createPool(), 1);
+
+    assert.match(calls.prompts[0], /- Question: existing question\n {2}Correct answer: existing answer/);
+});
+
+test("the stored embedding is the accepted candidate's question embedding", async () => {
+    modelScript = [candidate('close wording', 'same answer'), candidate('far wording', 'different answer')];
+    const pool = createPool();
+
+    await generateQuestion(pool, 1, SCHEDULED);
+
+    assert.deepEqual(pool.inserted[0].embedding, vectors['far wording']);
+});
+
+const captureLog = async (fn) => {
+    const original = console.log;
+    const lines = [];
+    console.log = (line) => lines.push(line);
+    try {
+        await fn();
+    } finally {
+        console.log = original;
+    }
+    return lines.filter((l) => typeof l === 'string' && l.includes('"duplicate_check"')).map((l) => JSON.parse(l));
+};
+
+test('a rejected candidate is logged with its text, answer and both similarities', async () => {
+    modelScript = [candidate('close wording', 'same answer')];
+    const [entry, ...rest] = await captureLog(() => assert.rejects(() => generateQuestion(createPool(), 1)));
+
+    assert.equal(rest.length, 0);
+    assert.equal(entry.rejected, true);
+    assert.equal(entry.topic_id, 1);
+    assert.equal(entry.question_text, 'close wording');
+    assert.equal(entry.correct_answer, 'same answer');
+    assert.equal(entry.compared.length, 1);
+    assert.equal(entry.compared[0].id, EXISTING.id);
+    assert.ok(Math.abs(entry.compared[0].questionSimilarity - Math.cos((25 * Math.PI) / 180)) < 1e-9);
+    assert.ok(Math.abs(entry.compared[0].answerSimilarity - Math.cos((10 * Math.PI) / 180)) < 1e-9);
+});
+
+test('a candidate close in wording that is kept is logged as not rejected', async () => {
+    modelScript = [candidate('close wording', 'different answer')];
+    const entries = await captureLog(() => generateQuestion(createPool(), 1));
+
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].rejected, false);
+});
+
+test('a candidate close to nothing is not logged', async () => {
+    modelScript = [candidate('far wording', 'same answer')];
+    assert.deepEqual(await captureLog(() => generateQuestion(createPool(), 1)), []);
+});
+
+const embedFromVectors = async (texts) => texts.map((t) => vectors[t]);
+
 test('findDuplicate returns the question that matches, not merely the first close one', async () => {
     const closeButDifferent = { id: 1, correct_answer: 'different answer', embedding: at(5) };
     const closeAndSame = { id: 2, correct_answer: 'existing answer', embedding: at(-5) };
-    const match = await findDuplicate({
+    const { duplicateOf, compared } = await findDuplicate({
         questionEmbedding: at(0),
         correctAnswer: 'same answer',
         existingQuestions: [closeButDifferent, closeAndSame],
-        embedTexts: async (texts) => texts.map((t) => vectors[t]),
+        embedTexts: embedFromVectors,
     });
-    assert.equal(match.id, 2);
+    assert.equal(duplicateOf, closeAndSame);
+    assert.deepEqual(compared.map((c) => c.id), [1, 2]);
 });
 
 test('findDuplicate skips a stored question that has no embedding', async () => {
-    const match = await findDuplicate({
+    const result = await findDuplicate({
         questionEmbedding: at(0),
         correctAnswer: 'same answer',
         existingQuestions: [{ id: 1, correct_answer: 'existing answer', embedding: null }],
         embedTexts: async () => { throw new Error('nothing to embed'); },
     });
-    assert.equal(match, null);
+    assert.deepEqual(result, { duplicateOf: null, compared: [] });
+});
+
+// [4,3] against [1,0] is exactly 0.80 and [13,14,5,3,1] against [1,0,0,0,0] is
+// exactly 0.65 under ./similarity, so these sit on the thresholds themselves.
+const ON_QUESTION_THRESHOLD = [4, 3];
+const ON_ANSWER_THRESHOLD = [13, 14, 5, 3, 1];
+const boundaryCase = ({ question, answer }) => findDuplicate({
+    questionEmbedding: [1, 0],
+    correctAnswer: 'candidate',
+    existingQuestions: [{ id: 1, correct_answer: 'stored', embedding: question }],
+    embedTexts: async () => [[1, 0, 0, 0, 0], answer],
+});
+
+test('the boundary vectors are exactly on the thresholds', () => {
+    const cosine = require('./similarity');
+    assert.equal(cosine([1, 0], ON_QUESTION_THRESHOLD), QUESTION_SIMILARITY_THRESHOLD);
+    assert.equal(cosine([1, 0, 0, 0, 0], ON_ANSWER_THRESHOLD), ANSWER_SIMILARITY_THRESHOLD);
+});
+
+test('exactly on both thresholds is a repeat', async () => {
+    const { duplicateOf } = await boundaryCase({ question: ON_QUESTION_THRESHOLD, answer: ON_ANSWER_THRESHOLD });
+    assert.equal(duplicateOf.id, 1);
+});
+
+test('a hair under either threshold is not a repeat', async () => {
+    const underQuestion = await boundaryCase({ question: [4, 3.001], answer: [1, 0, 0, 0, 0] });
+    assert.deepEqual(underQuestion, { duplicateOf: null, compared: [] });
+
+    const underAnswer = await boundaryCase({ question: ON_QUESTION_THRESHOLD, answer: [13, 14.001, 5, 3, 1] });
+    assert.equal(underAnswer.duplicateOf, null);
+    assert.equal(underAnswer.compared.length, 1);
+});
+
+test('answers that are not strings are embedded as text', async () => {
+    let embedded;
+    await findDuplicate({
+        questionEmbedding: at(0),
+        correctAnswer: 42,
+        existingQuestions: [{ id: 1, correct_answer: 7, embedding: at(0) }],
+        embedTexts: async (texts) => { embedded = texts; return [at(0), at(0)]; },
+    });
+    assert.deepEqual(embedded, ['42', '7']);
 });
 
 const template = fs.readFileSync(path.join(__dirname, '..', 'prompts', 'NewQuestionPromptV2.txt'), 'utf8');
