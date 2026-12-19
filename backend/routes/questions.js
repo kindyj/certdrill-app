@@ -38,7 +38,11 @@ SELECT
     COALESCE(la.last_answered_at, '1970-01-01') AS last_answered_at,
     COALESCE(la.last_confidence, 0) AS last_confidence
 FROM
+    topic_questions tq   -- the questions this topic serves, its own and shared ones
+JOIN
     questions q
+ON
+    q.id = tq.question_id
 LEFT JOIN
     last_answered la
 ON
@@ -46,13 +50,13 @@ ON
 LEFT JOIN
     topics t
 ON
-    q.topic_id = t.id
+    tq.topic_id = t.id
 LEFT JOIN
     user_question_srs s
 ON
     s.user_id = $1 AND s.question_id = q.id
 WHERE
-    q.topic_id = $2
+    tq.topic_id = $2
     AND q.deleted_at IS NULL   -- issue #61: never serve a soft-deleted question
 ORDER BY
     -- issue #28: due & never-scheduled questions first, then most-overdue. A row

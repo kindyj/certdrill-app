@@ -7,6 +7,8 @@ const {
     DEFAULT_EXPECTED_EXAM_QUESTIONS,
     TOPIC_TARGET_SQL,
     TOPIC_DEFICIT_SQL,
+    TOPIC_LIVE_QUESTIONS_JOIN_SQL,
+    TOPIC_LIVE_QUESTION_COUNT_SQL,
     topicTarget,
 } = require('./topicTarget');
 
@@ -95,5 +97,31 @@ test('no consumer open-codes the 2x multiplier against the raw column', () => {
 test('the SQL and its JS mirror agree on the constants', () => {
     assert.match(TOPIC_TARGET_SQL, /COALESCE\(NULLIF\(t\.expected_exam_questions, 0\), 50\) \* 2/);
     assert.ok(TOPIC_DEFICIT_SQL.startsWith(TOPIC_TARGET_SQL));
-    assert.match(TOPIC_DEFICIT_SQL, /COUNT\(q\.id\)::int$/);
+    assert.ok(TOPIC_DEFICIT_SQL.endsWith(` - ${TOPIC_LIVE_QUESTION_COUNT_SQL}`));
+});
+
+// A topic serves its own untagged questions plus the ones shared with it through
+// a subtopic. The `topic_questions` view is the one definition of that set, so a
+// reader that matches questions.topic_id itself would miss every shared question.
+const TOPIC_QUESTION_COUNTERS = [...CALLERS, 'routes/adminTopics.js'];
+const TOPIC_QUESTION_READERS = [...TOPIC_QUESTION_COUNTERS, 'routes/questions.js', 'routes/profile.js'];
+
+test("the count of a topic's live questions goes through the topic_questions view", () => {
+    assert.match(TOPIC_LIVE_QUESTIONS_JOIN_SQL, /^LEFT JOIN topic_questions q ON q\.topic_id = t\.id AND q\.deleted_at IS NULL$/);
+    assert.equal(TOPIC_LIVE_QUESTION_COUNT_SQL, 'COUNT(q.question_id)::int');
+    for (const file of TOPIC_QUESTION_COUNTERS) {
+        assert.ok(
+            codeOnly(file).includes('${TOPIC_LIVE_QUESTIONS_JOIN_SQL}'),
+            `${file} must join a topic's questions with TOPIC_LIVE_QUESTIONS_JOIN_SQL`,
+        );
+    }
+});
+
+test('no reader lists or counts a topic\'s questions by matching questions.topic_id itself', () => {
+    for (const file of TOPIC_QUESTION_READERS) {
+        const code = codeOnly(file);
+        assert.doesNotMatch(code, /JOIN questions \w+ ON \w+\.topic_id = t\.id/, `${file} joins questions to a topic directly`);
+        assert.doesNotMatch(code, /\bq\d?\.topic_id = (t\.id|\$\d)/, `${file} filters questions by topic_id directly`);
+    }
+    assert.doesNotMatch(codeOnly('routes/profile.js'), /JOIN questions /, 'profile figures are per served topic, through topic_questions');
 });

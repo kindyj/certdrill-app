@@ -24,7 +24,11 @@ function newLabGuide(app, pool) {
         try {
             // Fetch question context from the database
             const result = await pool.query(
+                // The question is looked up among those the topic serves (its own and
+                // ones shared through a subtopic) or generated: Study sends the topic
+                // being studied, and Study Everything sends the question's own topic.
                 `SELECT
+                  q.id,
                   q.question_text,
                   q.explanation,
                   q.lab_guide,
@@ -32,12 +36,15 @@ function newLabGuide(app, pool) {
                   g.name  AS group_name,
                   d.name  AS domain_name
                 FROM   questions q
-                INNER JOIN topics  t ON q.topic_id  = t.id
+                INNER JOIN topics  t ON t.id = $1
                 INNER JOIN groups  g ON t.group_id  = g.id
                 INNER JOIN domains d ON g.domain_id = d.id
-                WHERE  q.topic_id      = $1
-                  AND  q.correct_answer = $2
+                WHERE  q.correct_answer = $2
                   AND  q.deleted_at IS NULL
+                  AND  (q.topic_id = $1 OR EXISTS (
+                         SELECT 1 FROM topic_questions tq
+                         WHERE tq.topic_id = $1 AND tq.question_id = q.id))
+                ORDER BY (q.topic_id = $1) DESC, q.id
                 LIMIT  1`,
                 [topicId, topicAnswer]
             );
@@ -99,8 +106,8 @@ function newLabGuide(app, pool) {
 
             // Update the database table questions with the new lab guide
             const updateResult = await pool.query(
-                'UPDATE questions SET lab_guide = $1 WHERE topic_id = $2 AND correct_answer = $3 RETURNING *',
-                [messageContent, topicId, topicAnswer]
+                'UPDATE questions SET lab_guide = $1 WHERE id = $2 RETURNING *',
+                [messageContent, result.rows[0].id]
             );
 
             if (updateResult.rows.length > 0) {

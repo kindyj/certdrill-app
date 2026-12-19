@@ -207,6 +207,14 @@ module.exports = (pool, aiLimiter) => {
             // 1. Remap questions
             await client.query('UPDATE questions SET topic_id = $1 WHERE topic_id = $2', [targetId, sourceId]);
 
+            // 1b. Remap subtopic links (two-step for the primary key): the target
+            //     keeps its own link where both topics had one.
+            await client.query(
+                'UPDATE topic_subtopics SET topic_id = $1 WHERE topic_id = $2 AND subtopic_id NOT IN (SELECT subtopic_id FROM topic_subtopics WHERE topic_id = $1)',
+                [targetId, sourceId]
+            );
+            await client.query('DELETE FROM topic_subtopics WHERE topic_id = $1', [sourceId]);
+
             // 2. Remap goals (two-step for UNIQUE constraint)
             await client.query(
                 'UPDATE goals SET topic = $1 WHERE topic = $2 AND user_id NOT IN (SELECT user_id FROM goals WHERE topic = $1)',

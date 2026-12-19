@@ -1,7 +1,7 @@
 const generateQuestion = require('./generateQuestion');
 const { isGenerationPaused } = require('./generationPause');
 const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('./scheduledGenerationCount');
-const { TOPIC_DEFICIT_SQL } = require('./topicTarget');
+const { TOPIC_DEFICIT_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL } = require('./topicTarget');
 
 let isRunning = false;
 
@@ -35,7 +35,7 @@ async function generateDeficitQuestion(pool) {
             SELECT t.id, t.name,
                    ${TOPIC_DEFICIT_SQL} AS deficit
             FROM topics t
-            LEFT JOIN questions q ON q.topic_id = t.id AND q.deleted_at IS NULL
+            ${TOPIC_LIVE_QUESTIONS_JOIN_SQL}
             WHERE t.deleted_at IS NULL
             GROUP BY t.id, t.name, t.expected_exam_questions
             HAVING ${TOPIC_DEFICIT_SQL} > 0

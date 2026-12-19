@@ -107,6 +107,18 @@ How many questions the four scheduled jobs may start per UTC day, all together. 
 - **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the LinkedIn post, the admin lists, and `validityCheck`'s own candidate query.
 - **`routes/profile.js` and the admin activity feed deliberately do not filter,** so a user's history and streak are unchanged when a question is withdrawn. Do not add the filter there.
 
+### Subtopics: questions shared between topics
+
+A subtopic is subject matter more than one topic covers. `subtopics` is one global list, `topic_subtopics` links a topic to the subtopics it covers, and a question carries at most one (`questions.subtopic_id`).
+
+- **A question with a subtopic is served by every topic linked to that subtopic; a question without one is served by its own `topic_id`.** `topic_id` stays as the record of where a question was generated. A tagged question whose subtopic no topic links to is served nowhere.
+- **The `topic_questions` view is the one definition of "the questions a topic serves".** Anything that lists or counts a topic's questions joins it and never matches `questions.topic_id` itself: the study query, the profile figures, the three gap-filling jobs, the admin deficit report and topic list, the lab guide lookup. For a count use `TOPIC_LIVE_QUESTIONS_JOIN_SQL` and `TOPIC_LIVE_QUESTION_COUNT_SQL` from `functions/topicTarget.js`; `topicTarget.test.js` fails a reader that goes around the view.
+- **The view returns soft-deleted questions too, with `deleted_at`,** because readers differ on purpose (see the section above). Each reader keeps its own filter.
+- **`topic_subtopics.max_questions` caps how many live questions one link serves,** lowest question id first; NULL is no cap.
+- **Profile figures are per (topic, question).** One answer to a shared question counts under each topic that serves it, so `DISTINCT ON` and window partitions there include `topic_id`. `shared_answered` on a profile topic is how many of its answered questions were generated for another topic.
+- **Still by `topic_id`, on purpose:** Study Everything, the daily question, the LinkedIn post, the validity check, the admin question list and activity feed (each names a question's own topic), and the duplicate check in `generateQuestion`.
+- **The view was checked against PostgreSQL, not a fake pool.** With no question tagged, every affected endpoint returned what it returned before. To change the view or a reader, repeat that on a throwaway local database (apply `backend/migrations/` to it from a folder with no `.env`), never on production.
+
 ### `topics.expected_exam_questions`
 
 How many questions the real exam asks on the topic. The bank targets twice that. A topic with no exam is stored as `50`, never `0`. `0` is a retired marker: `generateLowestCountQuestion.js` treats it as 50, and adding `WHERE expected_exam_questions > 0` anywhere changes nothing, because the deficit arithmetic already excludes the row. There is no way to mute a topic; add a column if one is wanted.

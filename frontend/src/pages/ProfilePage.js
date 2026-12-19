@@ -581,6 +581,9 @@ export default function ProfilePage() {
               {topics.map(topic => {
                 const answered = parseInt(topic.questions_answered);
                 const correct = parseInt(topic.correct);
+                // Answered questions that reached this topic through a shared subtopic.
+                // Absent from an older backend, so it defaults to none.
+                const shared = parseInt(topic.shared_answered) || 0;
                 const pct = answered > 0 ? Math.round((correct / answered) * 100) : 0;
                 const tier = accuracyTier(pct);
                 return (
@@ -600,6 +603,11 @@ export default function ProfilePage() {
                       <span>·</span>
                       <span>{daysAgo(topic.last_studied)}</span>
                     </div>
+                    {shared > 0 && (
+                      <div className="profile-cert-meta">
+                        Includes {shared} shared with other topics
+                      </div>
+                    )}
                     <div className="profile-cert-vendor">{topic.vendor}</div>
                   </div>
                 );

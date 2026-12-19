@@ -43,19 +43,19 @@ module.exports = (pool) => {
         // selected none of them. Mirrors the join the goals query below already does.
         pool.query(`
           WITH first_attempts AS (
-            SELECT DISTINCT ON (ua.question_id)
-                   ua.question_id, ua.is_correct, q.topic_id
+            SELECT DISTINCT ON (tq.topic_id, ua.question_id)
+                   ua.question_id, ua.is_correct, tq.topic_id, tq.origin_topic_id
             FROM user_answers ua
-            JOIN questions q ON q.id = ua.question_id
+            JOIN topic_questions tq ON tq.question_id = ua.question_id
             WHERE ua.user_id = $1
-            ORDER BY ua.question_id, ua.answered_at ASC
+            ORDER BY tq.topic_id, ua.question_id, ua.answered_at ASC
           ),
           last_seen AS (
-            SELECT q.topic_id, MAX(ua.answered_at) AS last_studied
+            SELECT tq.topic_id, MAX(ua.answered_at) AS last_studied
             FROM user_answers ua
-            JOIN questions q ON q.id = ua.question_id
+            JOIN topic_questions tq ON tq.question_id = ua.question_id
             WHERE ua.user_id = $1
-            GROUP BY q.topic_id
+            GROUP BY tq.topic_id
           )
           SELECT
             t.id as topic_id,
@@ -66,7 +66,8 @@ module.exports = (pool) => {
             COUNT(*) as questions_answered,
             SUM(CASE WHEN fa.is_correct = true THEN 1 ELSE 0 END) as correct,
             ls.last_studied,
-            (SELECT COUNT(*) FROM questions q2 WHERE q2.topic_id = t.id) as question_count
+            COUNT(*) FILTER (WHERE fa.origin_topic_id <> t.id) as shared_answered,
+            (SELECT COUNT(*) FROM topic_questions tq2 WHERE tq2.topic_id = t.id) as question_count
           FROM first_attempts fa
           JOIN topics t ON t.id = fa.topic_id
           JOIN last_seen ls ON ls.topic_id = t.id
@@ -98,11 +99,11 @@ module.exports = (pool) => {
         pool.query(`
           SELECT topic_id, COALESCE(SUM(q_conf), 0) as confidence_total
           FROM (
-            SELECT q.topic_id, MAX(ua.confidence) AS q_conf
+            SELECT tq.topic_id, MAX(ua.confidence) AS q_conf
             FROM user_answers ua
-            JOIN questions q ON q.id = ua.question_id
+            JOIN topic_questions tq ON tq.question_id = ua.question_id
             WHERE ua.user_id = $1 AND ua.confidence IS NOT NULL
-            GROUP BY q.topic_id, ua.question_id
+            GROUP BY tq.topic_id, ua.question_id
           ) per_q
           GROUP BY topic_id
         `, [userId]),
@@ -113,12 +114,12 @@ module.exports = (pool) => {
         pool.query(`
           SELECT topic_id, COALESCE(SUM(q_conf), 0) as today_confidence
           FROM (
-            SELECT q.topic_id, MAX(ua.confidence) AS q_conf
+            SELECT tq.topic_id, MAX(ua.confidence) AS q_conf
             FROM user_answers ua
-            JOIN questions q ON q.id = ua.question_id
+            JOIN topic_questions tq ON tq.question_id = ua.question_id
             WHERE ua.user_id = $1 AND ua.confidence IS NOT NULL
               AND DATE(ua.answered_at) = CURRENT_DATE
-            GROUP BY q.topic_id, ua.question_id
+            GROUP BY tq.topic_id, ua.question_id
           ) per_q
           GROUP BY topic_id
         `, [userId]),
@@ -226,7 +227,9 @@ module.exports = (pool) => {
     try {
       const userId = await resolveUser(req, pool);
 
-      // Shared by both queries: every answer this user has ever given, with its topic.
+      // Shared by both queries: every answer this user has ever given, once for each
+      // topic that serves the question (one topic, unless the question is shared
+      // through a subtopic). Everything downstream is therefore per (topic, question).
       const answersCte = `
         window_start AS (
           SELECT (CURRENT_DATE - ($2::int - 1))::date AS ws
@@ -235,8 +238,8 @@ module.exports = (pool) => {
           SELECT ua.question_id, ua.answered_at, ua.is_correct, ua.confidence,
                  t.id AS topic_id, t.name AS topic_name
           FROM user_answers ua
-          JOIN questions q ON q.id = ua.question_id
-          JOIN topics   t ON t.id = q.topic_id
+          JOIN topic_questions tq ON tq.question_id = ua.question_id
+          JOIN topics   t ON t.id = tq.topic_id
           WHERE ua.user_id = $1
         )
       `;
@@ -265,7 +268,7 @@ module.exports = (pool) => {
           per_q_increment AS (
             SELECT topic_id, topic_name, day,
                    GREATEST(0, day_max - COALESCE(
-                     MAX(day_max) OVER (PARTITION BY question_id ORDER BY day
+                     MAX(day_max) OVER (PARTITION BY topic_id, question_id ORDER BY day
                        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) AS inc
             FROM per_q_daily
           ),
@@ -321,10 +324,10 @@ module.exports = (pool) => {
         pool.query(`
           WITH ${answersCte},
           first_attempts AS (
-            SELECT DISTINCT ON (question_id)
+            SELECT DISTINCT ON (topic_id, question_id)
                    question_id, topic_id, topic_name, answered_at, is_correct
             FROM answers
-            ORDER BY question_id, answered_at ASC
+            ORDER BY topic_id, question_id, answered_at ASC
           ),
           all_daily AS (
             SELECT topic_id, topic_name,

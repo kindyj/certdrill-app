@@ -38,8 +38,21 @@ const BANK_MULTIPLIER = 2;
 const TOPIC_TARGET_SQL =
     `COALESCE(NULLIF(t.expected_exam_questions, 0), ${DEFAULT_EXPECTED_EXAM_QUESTIONS}) * ${BANK_MULTIPLIER}`;
 
-/** SQL for a topic's outstanding deficit. Assumes `topics` is `t`, `questions` is `q`. */
-const TOPIC_DEFICIT_SQL = `${TOPIC_TARGET_SQL} - COUNT(q.id)::int`;
+/**
+ * SQL that joins a topic to the live questions it serves, aliased `q`. Assumes
+ * `topics` is `t`. It goes through the `topic_questions` view, so a question
+ * shared through a subtopic counts for every topic that serves it. LEFT JOIN with
+ * the soft-delete guard in the ON clause, so a topic with no live questions still
+ * appears (and refills).
+ */
+const TOPIC_LIVE_QUESTIONS_JOIN_SQL =
+    'LEFT JOIN topic_questions q ON q.topic_id = t.id AND q.deleted_at IS NULL';
+
+/** SQL for how many live questions a topic serves. Needs TOPIC_LIVE_QUESTIONS_JOIN_SQL. */
+const TOPIC_LIVE_QUESTION_COUNT_SQL = 'COUNT(q.question_id)::int';
+
+/** SQL for a topic's outstanding deficit. Needs TOPIC_LIVE_QUESTIONS_JOIN_SQL. */
+const TOPIC_DEFICIT_SQL = `${TOPIC_TARGET_SQL} - ${TOPIC_LIVE_QUESTION_COUNT_SQL}`;
 
 /** JS mirror of TOPIC_TARGET_SQL, so the semantics can be asserted without a database. */
 function topicTarget(expectedExamQuestions) {
@@ -52,5 +65,7 @@ module.exports = {
     BANK_MULTIPLIER,
     TOPIC_TARGET_SQL,
     TOPIC_DEFICIT_SQL,
+    TOPIC_LIVE_QUESTIONS_JOIN_SQL,
+    TOPIC_LIVE_QUESTION_COUNT_SQL,
     topicTarget,
 };
