@@ -22,7 +22,7 @@ async function startServer() {
   app.use((req, _res, next) => { req.auth = { oid: req.get('X-Test-User') }; next(); });
   app.post('/api/feedback', feedbackLimiter);
   app.post('/api/feedback', (req, res) => {
-    // Stands in for the route's 400 guards, so skipFailedRequests can be exercised.
+    // Stands in for the route's 400 guards, so the give-back can be exercised.
     if (req.body.reject) return res.status(400).json({ error: 'Invalid feedback type.' });
     res.json({ message: 'Feedback submitted. Thank you!' });
   });
@@ -31,7 +31,7 @@ async function startServer() {
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-// Consume the body before returning: skipFailedRequests decrements on the
+// Consume the body before returning: the limiter gives a hit back on the
 // response's 'finish' event, and the next request must not race that.
 async function send(url, user, body = {}) {
   const res = await fetch(`${url}/api/feedback`, {
@@ -68,8 +68,7 @@ test('feedbackLimiter buckets per user, not per IP', async () => {
   } finally { server.close(); }
 });
 
-// A user must never be locked out by the server's own faults or by a rejected
-// payload. Only successful submissions spend the budget.
+// A submission answered with 400 or more does not spend the budget.
 test('feedbackLimiter does not charge rejected requests against the budget', async () => {
   const { server, url } = await startServer();
   try {
@@ -101,9 +100,8 @@ test('feedbackLimiter counts a submission whose connection closes before the res
   } finally { await app.close(); }
 });
 
-// Guards the exact shape of #66: the key MUST be a string. server.js:52 returns the
-// request OBJECT, which MemoryStore then uses as a Map key — so every request lands
-// in its own bucket and the limiter never fires.
+// The key must be a string: a non-string key gives every request its own bucket.
+// (Issue #66.)
 test('feedbackKeyGenerator returns a stable string key, falling back to the IP', () => {
   assert.equal(feedbackKeyGenerator({ auth: { oid: 'oid-1' }, ip: '1.2.3.4' }), 'u:oid-1');
   assert.equal(feedbackKeyGenerator({ auth: { sub: 'sub-1' }, ip: '1.2.3.4' }), 'u:sub-1');

@@ -107,7 +107,7 @@ Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimi
 - **A limiter lives in `middleware/`, never inline in `server.js`.** `server.js` listens on require, so nothing defined in it can be imported by a test, and express-rate-limit reports a bad configuration with `console.error` and keeps serving.
 - **A limiter is proven only by a test that receives a 429** (`aiLimiters.test.js`, `feedbackLimiter.test.js`). "The server booted" proves nothing.
 - **Test the wiring too:** lift the literal mount line out of `server.js` at run time and run it against `app.listen(0)`, so removing the limiter from `server.js` fails the test. Run the negative half and confirm it fails.
-- **The two admin limiters set `skipFailedRequests: false` on purpose,** unlike the others. Do not fold them back into the shared options.
+- **The two admin limiters are plain `rateLimit()` and keep every admitted hit,** because their paid call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
 - **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
 
 ### Feedback is also the admin alert queue

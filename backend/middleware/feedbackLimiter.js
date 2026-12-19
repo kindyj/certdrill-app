@@ -23,10 +23,10 @@ const MAX_PER_WINDOW = 10;
 
 // This limiter lives in middleware/ (beside auth, adminOnly, checkQuota, aiLogger)
 // rather than inline in server.js for one reason: server.js calls app.listen() on
-// require, so it can never be imported by a test. That is exactly how issue #66
-// shipped — express-rate-limit's validators NEVER throw, they console.error and
-// the app keeps serving, so a broken limiter passes lint, boots clean, and
-// silently limits nothing. Only a 429 assertion catches that.
+// require, so it can never be imported by a test. express-rate-limit's validators do
+// not throw (they console.error and the app keeps serving), so a misconfigured
+// limiter can boot and limit nothing; only a 429 assertion proves one works.
+// (Issue #66.)
 //
 // Built with chargeUnlessFailed: a submission answered with 400 or more does not spend
 // the budget. A user who trips a 400, or who retries through a 500, must never be

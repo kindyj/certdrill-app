@@ -52,7 +52,7 @@ const sendDailyReminders = require('./functions/sendDailyReminders');
 
 // AI rate limiters live in middleware/aiLimiters.js so they can be unit-tested with
 // a real 429 assertion — server.js calls app.listen() on require and can never be
-// imported by a test, which is how issue #66 (a limiter that never fired) shipped.
+// imported by a test. (Issue #66.)
 
 // Express app setup
 const app = express();

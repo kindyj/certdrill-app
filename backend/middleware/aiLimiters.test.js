@@ -11,12 +11,9 @@ const {
 } = require('./aiLimiters');
 const { startApp } = require('./closeEarly.testutil');
 
-// Why this file exists: express-rate-limit's v8 validators NEVER throw — they
-// console.error and the app keeps running — so a misconfigured limiter boots clean,
-// passes lint, and silently does nothing. That is exactly how issue #66 shipped:
-// server.js passed a request OBJECT where ipKeyGenerator expects an IP string, so
-// every request landed in its own bucket and NEITHER AI limiter ever fired in prod.
-// "The server booted" is not evidence a limiter works. Only a 429 assertion is.
+// Why this file exists: express-rate-limit's v8 validators do not throw — they
+// console.error and the app keeps running — so a misconfigured limiter can boot and
+// limit nothing. Only a 429 assertion proves a limiter works. (Issue #66.)
 //
 // These import the REAL limiter instances server.js mounts — not a reconstruction
 // from exported options, which would still pass if server.js drifted to a new max.
@@ -29,8 +26,8 @@ async function startServer(routePath, limiter) {
   // Stands in for app.use('/api', auth): the limiter only needs req.auth.
   app.use((req, _res, next) => { req.auth = { oid: req.get('X-Test-User') }; next(); });
   app.post(routePath, limiter, (req, res) => {
-    // `reject` stands in for a downstream failure (OpenAI 5xx / a 4xx) so
-    // skipFailedRequests can be exercised.
+    // `reject` stands in for an error answered before any paid call, so the
+    // give-back can be exercised.
     if (req.body.reject) return res.status(500).json({ error: 'upstream failed' });
     res.json({ ok: true });
   });
@@ -39,7 +36,7 @@ async function startServer(routePath, limiter) {
   return { server, url: `http://127.0.0.1:${server.address().port}${routePath}` };
 }
 
-// Consume the body before returning: skipFailedRequests decrements on the response's
+// Consume the body before returning: the limiter gives a hit back on the response's
 // 'finish' event, and the next request must not race that.
 async function send(url, user, body = {}) {
   const res = await fetch(url, {
@@ -90,9 +87,8 @@ for (const { name, max, limiter, path } of LIMITERS) {
     } finally { server.close(); }
   });
 
-  // skipFailedRequests: a user must never be locked out of a paid endpoint because
-  // the upstream (OpenAI) or our own handler failed. Only successful calls — the ones
-  // that actually cost money — spend the budget.
+  // A request answered with 400 or more before any paid call does not spend the
+  // budget.
   test(`${name} does not charge failed requests against the budget`, async () => {
     const { server, url } = await startServer(path, limiter);
     try {
@@ -214,9 +210,8 @@ for (const { name, max, limiter, path } of ADMISSION_LIMITERS) {
   });
 }
 
-// Guards the exact shape of #66: the key MUST be a string. The old server.js
-// returned the request OBJECT, which MemoryStore then used as a Map key — so every
-// request landed in its own bucket and the limiter never fired.
+// The key must be a string: a non-string key gives every request its own bucket.
+// (Issue #66.)
 test('keyGenerator returns a stable string key, falling back to the IP', () => {
   assert.equal(keyGenerator({ auth: { oid: 'oid-1' }, ip: '1.2.3.4' }), 'u:oid-1');
   assert.equal(keyGenerator({ auth: { sub: 'sub-1' }, ip: '1.2.3.4' }), 'u:sub-1');
