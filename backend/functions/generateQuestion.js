@@ -6,9 +6,15 @@ const path = require('path');
 
 const fetchTopYouTubeVideo = require('./callYoutube');
 const fetchTopYouTubeVideoShort = require('./callYoutubeShort');
-const cosineSimilarity = require('./similarity');
+const { findDuplicate } = require('./duplicateCheck');
+const { buildQuestionPrompt } = require('./questionPrompt');
 const { isGenerationPaused, GenerationPausedError } = require('./generationPause');
 const { claimScheduledSlot } = require('./scheduledGenerationCount');
+
+// A scheduled job's candidate that repeats an existing question is replaced once.
+// Each attempt is a paid model call. A user's request gets one attempt: a second
+// model call would outlast the time the Study page waits for an answer.
+const SCHEDULED_ATTEMPTS = 2;
 
 /**
  * Generates a new question for the given topic and inserts it into the database.
@@ -16,7 +22,8 @@ const { claimScheduledSlot } = require('./scheduledGenerationCount');
  * @param {object} pool - pg Pool
  * @param {number|string} topicId - topics.id
  * @returns {object} The inserted questions row
- * @throws {Error('too_similar')} if the generated question is too similar to an existing one
+ * @throws {Error('too_similar')} if every attempt repeated a question the topic already has
+ *   (./duplicateCheck.js): two attempts for a scheduled job, one for a user's request
  * @throws {GenerationPausedError} if QUESTION_GENERATION_PAUSED is set
  * @throws {ScheduledCapReachedError} if `source` is a scheduled job and today's
  *   SCHEDULED_GENERATION_DAILY_CAP is used up
@@ -38,7 +45,7 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
 
     const startTime = Date.now();
     try {
-    let parsedResponse;
+    let parsedResponse = null;
     let topicName;
 
     // Get the topic name from the database
@@ -56,87 +63,110 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
     );
     const existingQuestions = existingResult.rows;
 
-    const existingQuestionsText = existingQuestions.map(q => q.question_text).join('\n');
-
-    // Read and fill prompt
-    const newQuestionPromptunfilled = fs.readFileSync(
+    const promptTemplate = fs.readFileSync(
         path.join(__dirname, '..', 'prompts', 'NewQuestionPromptV2.txt'), 'utf8'
     );
-    const newQuestionPrompt = newQuestionPromptunfilled
-        .replace('{{topicName}}', topicName)
-        .replace('{{existingQuestionsText}}', existingQuestionsText);
-
-    // Call OpenAI
 
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
-    const requestBody = {
-        model: 'gpt-5-mini',
-        input: [
-            {
-                role: 'user',
-                content: [{ type: 'input_text', text: newQuestionPrompt }],
-            }
-        ],
-        reasoning: { effort: 'medium', summary: 'auto' },
-        tools: [{
-            type: 'web_search',
-            user_location: { type: 'approximate', country: 'US' },
-            search_context_size: 'medium',
-        }],
+    const embedTexts = async (texts) => {
+        const embeddingResponse = await openai.embeddings.create({
+            model: 'text-embedding-3-small',
+            input: texts,
+        }, { timeout: 15000 });
+        return embeddingResponse.data.map(d => d.embedding);
     };
 
-    const response = await openai.responses.create(requestBody, { timeout: 180000 });
-
-    const outputItem = response.output?.find(item => item.role === 'assistant');
-    const messageContent = outputItem?.content?.find(c => c.type === 'output_text')?.text?.trim();
-    if (!messageContent) throw new Error('Unexpected response structure from OpenAI');
-
-    console.log(JSON.stringify({
-        type: 'ai_usage',
-        timestamp: new Date().toISOString(),
-        model: response.model,
-        input_tokens: response.usage?.input_tokens,
-        output_tokens: response.usage?.output_tokens,
-        duration_ms: Date.now() - startTime,
+    // The model is shown what the topic already has, and a candidate that repeats
+    // one of those questions (./duplicateCheck.js) is thrown away. A scheduled job
+    // gets one more try, with the rejected candidate added to what it must avoid.
+    const questionsToAvoid = existingQuestions.map(q => ({
+        question_text: q.question_text,
+        correct_answer: q.correct_answer,
     }));
 
-    parsedResponse = JSON.parse(messageContent);
-    parsedResponse.topic_id = topicId;
+    const maxAttempts = source ? SCHEDULED_ATTEMPTS : 1;
+    for (let attempt = 1; attempt <= maxAttempts && !parsedResponse; attempt++) {
+        const attemptStart = Date.now();
+        const newQuestionPrompt = buildQuestionPrompt(promptTemplate, topicName, questionsToAvoid);
 
+        const requestBody = {
+            model: 'gpt-5-mini',
+            input: [
+                {
+                    role: 'user',
+                    content: [{ type: 'input_text', text: newQuestionPrompt }],
+                }
+            ],
+            reasoning: { effort: 'medium', summary: 'auto' },
+            tools: [{
+                type: 'web_search',
+                user_location: { type: 'approximate', country: 'US' },
+                search_context_size: 'medium',
+            }],
+        };
+
+        const response = await openai.responses.create(requestBody, { timeout: 180000 });
+
+        const outputItem = response.output?.find(item => item.role === 'assistant');
+        const messageContent = outputItem?.content?.find(c => c.type === 'output_text')?.text?.trim();
+        if (!messageContent) throw new Error('Unexpected response structure from OpenAI');
+
+        console.log(JSON.stringify({
+            type: 'ai_usage',
+            timestamp: new Date().toISOString(),
+            model: response.model,
+            input_tokens: response.usage?.input_tokens,
+            output_tokens: response.usage?.output_tokens,
+            duration_ms: Date.now() - attemptStart,
+        }));
+
+        const candidate = JSON.parse(messageContent);
+
+        const [questionEmbedding] = await embedTexts([candidate.question_text]);
+        const { duplicateOf, compared } = await findDuplicate({
+            questionEmbedding,
+            correctAnswer: candidate.correct_answer,
+            existingQuestions,
+            embedTexts,
+        });
+
+        // One line for every candidate that came close in wording to something the
+        // topic has, rejected or not: it is the record the two thresholds are
+        // judged against later.
+        if (compared.length > 0) {
+            console.log(JSON.stringify({
+                type: 'duplicate_check',
+                timestamp: new Date().toISOString(),
+                topic_id: Number(topicId),
+                attempt,
+                rejected: duplicateOf !== null,
+                question_text: candidate.question_text,
+                correct_answer: candidate.correct_answer,
+                compared,
+            }));
+        }
+
+        if (duplicateOf) {
+            questionsToAvoid.push({
+                question_text: candidate.question_text,
+                correct_answer: candidate.correct_answer,
+            });
+        } else {
+            parsedResponse = candidate;
+            parsedResponse.embedding = questionEmbedding;
+        }
+    }
+
+    if (!parsedResponse) {
+        throw new Error('too_similar');
+    }
+
+    parsedResponse.topic_id = topicId;
 
     // Stringify options, incorrect_explanations, and key_terms for DB storage
     parsedResponse.options = JSON.stringify(parsedResponse.options);
     parsedResponse.incorrect_explanations = JSON.stringify(parsedResponse.incorrect_explanations);
     parsedResponse.key_terms = JSON.stringify(parsedResponse.key_terms || []);
-
-    // Get embedding for the question text
-    const embeddingResponse = await openai.embeddings.create({
-        model: 'text-embedding-3-small',
-        input: parsedResponse.question_text,
-    }, { timeout: 15000 });
-
-    const questionEmbedding = embeddingResponse.data[0].embedding;
-    parsedResponse.embedding = questionEmbedding;
-
-    // Cosine similarity check
-    const similarityThreshold = 0.95;
-    let isTooSimilar = false;
-    let maxSimilarity = 0;
-
-    for (const question of existingQuestions) {
-        const similarity = cosineSimilarity(questionEmbedding, question.embedding);
-        if (similarity > maxSimilarity) {
-            maxSimilarity = similarity;
-        }
-        if (similarity > similarityThreshold) {
-            isTooSimilar = true;
-        }
-    }
-
-    if (isTooSimilar) {
-        throw new Error('too_similar');
-    }
 
     // Fetch YouTube videos
     const youtubeVideo = await fetchTopYouTubeVideo(parsedResponse.youtube_keywords);
