@@ -25,8 +25,8 @@ require.cache[generateQuestionPath] = {
     id: generateQuestionPath,
     filename: generateQuestionPath,
     loaded: true,
-    exports: async (pool, topicId) => {
-        calls.push({ topicId });
+    exports: async (pool, topicId, opts) => {
+        calls.push({ topicId, opts });
         return { id: 5, question_text: 'stub question' };
     },
 };
@@ -36,6 +36,8 @@ const newQuestion = require('./newQuestion');
 const aiLogger = require('../middleware/aiLogger');
 const checkQuota = require('../middleware/checkQuota');
 const { PAUSE_ENV, PAUSED_MESSAGE } = require('../functions/generationPause');
+const { CAP_ENV } = require('../functions/scheduledGenerationCap');
+const { SCHEDULED_SOURCES } = require('../functions/scheduledGenerationCount');
 
 // Holds the ai_usage rows checkQuota writes (at admission) and removes (on a free
 // error answer), so the assertions are on the rows that remain, not on which
@@ -131,6 +133,31 @@ test('not paused: 200, handler runs, and the quota IS spent', async () => {
         assert.equal(calls.length, 1);
         assert.equal(pool.usageRows().length, 1, 'a real generation still records usage');
     } finally {
+        server.close();
+    }
+});
+
+test('the scheduled daily cap does not apply here: cap 0 still generates for the user', async () => {
+    // A user's Generate request is bounded by its limiter and checkQuota. The route
+    // must not check the cap, and must not pass a scheduled source, which is what
+    // generateQuestion's own cap check keys on.
+    calls = [];
+    const pool = fakePool();
+    const { server, port } = await startServer(pool);
+    const before = process.env[CAP_ENV];
+    process.env[CAP_ENV] = '0';
+    try {
+        await withPause(undefined, async () => {
+            const res = await fetch(`http://127.0.0.1:${port}/api/questions/chatgpt/generate/7`);
+            assert.equal(res.status, 200);
+            assert.deepEqual(await res.json(), { newQuestion: 'stub question' });
+            await settle();
+        });
+        assert.equal(calls.length, 1);
+        assert.ok(!SCHEDULED_SOURCES.includes(calls[0].opts?.source), 'a user request is not a scheduled call');
+    } finally {
+        if (before === undefined) delete process.env[CAP_ENV];
+        else process.env[CAP_ENV] = before;
         server.close();
     }
 });

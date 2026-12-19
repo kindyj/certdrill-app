@@ -32,7 +32,7 @@ function extractRoute(route) {
 }
 
 // Build a live server from the real source, with an injected pool + drift result.
-async function mount({ driftResult, poolThrows, applied = [], paused = false }) {
+async function mount({ driftResult, poolThrows, applied = [], paused = false, scheduledDailyCap = null }) {
     const app = express();
     const pool = {
         query: async () => {
@@ -43,12 +43,13 @@ async function mount({ driftResult, poolThrows, applied = [], paused = false }) 
     const checkSchemaDrift = async () => driftResult;
     const listAppliedMigrations = async () => applied;
     const isGenerationPaused = () => paused;
+    const getScheduledDailyCap = () => scheduledDailyCap;
 
     const mountRoutes = new Function(
-        'app', 'pool', 'checkSchemaDrift', 'listAppliedMigrations', 'isGenerationPaused',
+        'app', 'pool', 'checkSchemaDrift', 'listAppliedMigrations', 'isGenerationPaused', 'getScheduledDailyCap',
         extractRoute('/health') + '\n' + extractRoute('/ready')
     );
-    mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, isGenerationPaused);
+    mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, isGenerationPaused, getScheduledDailyCap);
 
     const server = app.listen(0);
     await new Promise(r => server.once('listening', r));
@@ -176,5 +177,50 @@ test('the generation readout is independent of schema drift', async () => {
         assert.equal(h.status, 200);
         assert.equal(h.body.schema, 'drift');
         assert.equal(h.body.generation, 'paused');
+    } finally { await s.close(); }
+});
+
+// --- The scheduled jobs' daily cap, read back from the live route -------------
+//
+// Same reason as the generation readout above: after the setting is applied, this
+// is how to confirm it reached the running app and parsed as intended.
+//   curl -s https://<api-host>/health   (the body carries "scheduledDailyCap": <n> | null)
+
+test('/health reports scheduledDailyCap as a number when a cap is set', async () => {
+    const s = await mount({ driftResult: { status: 'ok', pending: [] }, scheduledDailyCap: 1 });
+    try {
+        const h = await s.get('/health');
+        assert.equal(h.status, 200, 'the readout must never cost /health its 200');
+        assert.equal(h.body.scheduledDailyCap, 1);
+    } finally { await s.close(); }
+});
+
+test('/health reports scheduledDailyCap: 0 when the cap stops the scheduled jobs', async () => {
+    const s = await mount({ driftResult: { status: 'ok', pending: [] }, scheduledDailyCap: 0 });
+    try {
+        const h = await s.get('/health');
+        assert.equal(h.status, 200);
+        assert.equal(h.body.scheduledDailyCap, 0);
+    } finally { await s.close(); }
+});
+
+test('/health reports scheduledDailyCap: null when no cap is set', async () => {
+    const s = await mount({ driftResult: { status: 'ok', pending: [] }, scheduledDailyCap: null });
+    try {
+        const h = await s.get('/health');
+        assert.equal(h.status, 200);
+        assert.ok('scheduledDailyCap' in h.body, 'present even when there is no cap');
+        assert.equal(h.body.scheduledDailyCap, null);
+    } finally { await s.close(); }
+});
+
+test('the cap readout sits beside the pause readout, and neither hides the other', async () => {
+    const s = await mount({ driftResult: { status: 'drift', pending: ['20260717000001_x'] }, paused: true, scheduledDailyCap: 1 });
+    try {
+        const h = await s.get('/health');
+        assert.equal(h.status, 200);
+        assert.equal(h.body.generation, 'paused');
+        assert.equal(h.body.scheduledDailyCap, 1);
+        assert.equal(h.body.schema, 'drift');
     } finally { await s.close(); }
 });

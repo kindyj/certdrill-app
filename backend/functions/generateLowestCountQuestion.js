@@ -1,5 +1,6 @@
 const generateQuestion = require('./generateQuestion');
 const { isGenerationPaused } = require('./generationPause');
+const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('./scheduledGenerationCount');
 const { TOPIC_TARGET_SQL } = require('./topicTarget');
 
 let isRunning = false;
@@ -9,6 +10,14 @@ async function generateLowestCountQuestion(pool) {
     // and before any query, so a paused tick touches nothing and logs one line.
     if (isGenerationPaused()) {
         console.log('[lowest-count-cron] Skipping — question generation is paused (QUESTION_GENERATION_PAUSED)');
+        return;
+    }
+
+    // Daily cap for the scheduled jobs (./scheduledGenerationCount.js). Second, after
+    // the pause, and also above the latch: a tick over the cap must leave it clear.
+    const cap = await scheduledCapStatus(pool);
+    if (cap?.reached) {
+        console.log(`[lowest-count-cron] Skipping — ${capReachedText(cap)}`);
         return;
     }
 
@@ -44,6 +53,12 @@ async function generateLowestCountQuestion(pool) {
                 console.log(`[lowest-count-cron] Generated question for "${topic.name}" (now ${topic.question_count + 1} questions)`);
                 return;
             } catch (err) {
+                // The cap filled after the check above: another job took the last
+                // slot, or an earlier too_similar attempt in this run used it.
+                if (err instanceof ScheduledCapReachedError) {
+                    console.log(`[lowest-count-cron] Skipping — ${capReachedText(err)}`);
+                    return;
+                }
                 if (err.message === 'too_similar') {
                     console.log(`[lowest-count-cron] too_similar for "${topic.name}", trying next topic`);
                     continue;

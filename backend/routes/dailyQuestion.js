@@ -2,6 +2,7 @@
 
 const generateQuestion = require('../functions/generateQuestion');
 const { isGenerationPaused } = require('../functions/generationPause');
+const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('../functions/scheduledGenerationCount');
 
 /**
  * Picks a random topic and generates a new question for it.
@@ -19,8 +20,26 @@ async function generateTodayQuestion(pool) {
         return;
     }
 
+    // Daily cap for the scheduled jobs (../functions/scheduledGenerationCount.js),
+    // checked second, after the pause. This job shares the cap with the three
+    // gap-filling jobs, and the deficit job also fires at 00:00.
+    const cap = await scheduledCapStatus(pool);
+    if (cap?.reached) {
+        console.log(`[daily-question-cron] Skipping — ${capReachedText(cap)}`);
+        return;
+    }
+
     const { rows } = await pool.query('SELECT id FROM topics WHERE deleted_at IS NULL ORDER BY RANDOM() LIMIT 1');
-    await generateQuestion(pool, rows[0].id, { source: 'cron_daily' });
+    try {
+        await generateQuestion(pool, rows[0].id, { source: 'cron_daily' });
+    } catch (err) {
+        // Another job took the last slot after the check above.
+        if (err instanceof ScheduledCapReachedError) {
+            console.log(`[daily-question-cron] Skipping — ${capReachedText(err)}`);
+            return;
+        }
+        throw err;
+    }
     console.log(`Daily question generated for topic ${rows[0].id}`);
 }
 

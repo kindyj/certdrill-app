@@ -41,6 +41,7 @@ const { aiGenerationLimiter, aiLimiter, studyLimiter, adminAiLimiter } = require
 const validityCheck = require('./functions/validityCheck');
 const { checkSchemaDrift, logSchemaDrift, listAppliedMigrations } = require('./functions/schemaDrift');
 const { isGenerationPaused, PAUSE_ENV } = require('./functions/generationPause');
+const { getScheduledDailyCap, CAP_ENV } = require('./functions/scheduledGenerationCap');
 const { setupDailyQuestion, generateTodayQuestion } = require('./routes/dailyQuestion');
 const checkVideoRatings = require('./functions/checkVideoRatings');
 const generateDeficitQuestion = require('./functions/generateDeficitQuestion');
@@ -110,6 +111,8 @@ app.get('/health', async (req, res) => {
             schema: drift.status,                                  // ok | drift | unknown
             // Whether new question generation is paused (functions/generationPause.js).
             generation: isGenerationPaused() ? 'paused' : 'running',
+            // The scheduled jobs' combined daily cap (functions/scheduledGenerationCap.js); null = no cap.
+            scheduledDailyCap: getScheduledDailyCap(),
             ...(drift.status === 'drift' && { pendingMigrations: drift.pending }),
             ...(drift.status === 'unknown' && { schemaError: drift.error }),
             timestamp: new Date(),
@@ -282,6 +285,9 @@ const PORT = process.env.PORT || 3001;
 console.log(`[startup] Mounting routes — Node ${process.version}, env=${process.env.NODE_ENV || 'development'}`);
 // Log the pause switch's state at boot.
 console.log(`[startup] Question generation: ${isGenerationPaused() ? `PAUSED (${PAUSE_ENV} is set)` : 'running'}`);
+// And the scheduled jobs' daily cap.
+const scheduledDailyCap = getScheduledDailyCap();
+console.log(`[startup] Scheduled generation daily cap: ${scheduledDailyCap === null ? `none (${CAP_ENV} is unset)` : scheduledDailyCap}`);
 app.listen(PORT, () => {
     console.log(`[startup] Server listening on port ${PORT} — ready`);
 });
