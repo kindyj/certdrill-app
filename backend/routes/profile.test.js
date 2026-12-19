@@ -23,7 +23,12 @@ const fakePool = (overrides = {}) => ({
   query: async (sql) => {
     if (sql.includes('INSERT INTO users')) return { rows: [{ id: 42 }] };
     if (sql.includes('longest_streak')) return { rows: overrides.streak ?? [{ current_streak: 6, longest_streak: 12 }] };
-    if (sql.includes('study_days')) return { rows: [{ total_answered: '30', total_correct: '21', avg_confidence: '2.10', study_days: '9' }] };
+    if (sql.includes('study_days')) {
+      // A fake pool executes no SQL, so only emit a column the query text actually selects.
+      const row = { total_answered: '30', total_correct: '21', study_days: '9' };
+      if (sql.includes('avg_confidence')) row.avg_confidence = '2.10';
+      return { rows: [row] };
+    }
     if (sql.includes('question_count')) return { rows: overrides.topics ?? [] };
     if (sql.includes('FROM goals')) return { rows: [] };
     return { rows: [] };                                      // confidence + today_confidence
@@ -55,6 +60,12 @@ test('GET /profile/stats returns the streak alongside the existing stats', async
   assert.equal(res.body.stats.total_answered, '30');
   assert.deepEqual(res.body.topics, []);
   assert.deepEqual(res.body.goals, []);
+});
+
+test('GET /profile/stats does not return an average-confidence figure', async () => {
+  const res = await getStats(fakePool());
+  assert.equal(res.status, 200);
+  assert.equal('avg_confidence' in res.body.stats, false);
 });
 
 test('GET /profile/stats degrades to a 0/0 streak when the streak query returns no row', async () => {

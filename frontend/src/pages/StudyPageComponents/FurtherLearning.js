@@ -158,7 +158,7 @@ function FurtherLearning({ Question, selectedTopic }) {
                 <iframe
                   className="further-video-iframe"
                   title="Short YouTube video"
-                  src={`https://www.youtube.com/embed/${shortVideoLink}`}
+                  src={`https://www.youtube-nocookie.com/embed/${shortVideoLink}`}
                   frameBorder="0"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   referrerPolicy="strict-origin-when-cross-origin"
@@ -189,7 +189,7 @@ function FurtherLearning({ Question, selectedTopic }) {
                 <iframe
                   className="further-video-iframe"
                   title="YouTube video"
-                  src={`https://www.youtube.com/embed/${youtubeVideoID}`}
+                  src={`https://www.youtube-nocookie.com/embed/${youtubeVideoID}`}
                   frameBorder="0"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   referrerPolicy="strict-origin-when-cross-origin"
