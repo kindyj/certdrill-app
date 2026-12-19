@@ -55,6 +55,7 @@ A pull request merges when four required checks are green: **`secret-scan`, `bac
 ### AI
 
 - **Question generation:** `functions/generateQuestion.js`, which holds the only `INSERT INTO questions` in the backend.
+- **Duplicate questions:** `functions/duplicateCheck.js`. A candidate repeats an existing question in its topic when the two question embeddings are at or above 0.80 cosine **and** the two correct answers' embeddings are at or above 0.65; wording alone cannot tell a repeat from a contrasting question. `generateQuestion` shows the model the topic's questions with their answers (`functions/questionPrompt.js`), replaces a repeat once with the rejected candidate added to that list, then throws `too_similar`. Each attempt is a paid model call inside one `generateQuestion` call, so one usage row.
 - **Grading:** free-text answers are compared with the stored answer by embedding similarity (`functions/similarity.js`, `functions/getEmbeddingsFromOpenAI.js`); the same embeddings stop duplicate questions.
 - **Lab guides:** `routes/newLabGuide.js`. **YouTube links:** `functions/callYoutube.js`.
 - **Comment moderation:** `routes/questionComments.js` sends each new comment to the moderation API and rejects flagged text with a 400.

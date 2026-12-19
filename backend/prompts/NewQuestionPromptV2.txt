@@ -16,6 +16,7 @@ Your answer must follow these rules:
 13. Only return information that is factual. Search for the current official exam objectives or study guide for {{topicName}} before generating the question — ground the question in what is actually tested on the current exam version.
 14. Do NOT include URLs, hyperlinks, or markdown link syntax (e.g. [text](url)) anywhere in "explanation", "incorrect_explanations", or "example". Plain prose only — no citations, no source references.
 15. "key_terms" must be an array of 2–5 objects, each with "term" (the exact phrase as it appears in the question) and "definition" (one plain-prose sentence). Only include terms a user might genuinely not know — skip obvious or everyday words. No URLs or markdown in definitions.
+16. The new question must test a different concept from every question in the list at the end of this prompt. A question that asks for the same fact, or has the same correct answer, as a listed question in different words is not acceptable. A question that contrasts with a listed one (a different term, value or setting, with a different correct answer) is fine.
 
 Use this JSON structure (and nothing else):
 {
@@ -32,5 +33,5 @@ Use this JSON structure (and nothing else):
   "key_terms": [{ "term": "...", "definition": "..." }]
 }
 
-Here are the questions already asked:
+Questions already in the bank for this topic, each with its correct answer:
 {{existingQuestionsText}}
