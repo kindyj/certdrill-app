@@ -1,0 +1,219 @@
+.fa-page {
+  max-width: 1100px;
+  margin: 2rem auto;
+  padding: 0 1.5rem;
+}
+
+.fa-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-bottom: 1.5rem;
+}
+
+.fa-loading,
+.fa-empty {
+  color: var(--color-text-subtle);
+}
+
+.fa-error {
+  color: var(--color-error);
+}
+
+.fa-access-denied {
+  text-align: center;
+  margin-top: 4rem;
+  font-size: 1.1rem;
+  color: var(--color-text-subtle);
+}
+
+/* Table */
+.fa-table-wrapper {
+  overflow-x: auto;
+}
+
+.fa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.fa-table th {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 2px solid var(--color-border-strong);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.fa-table td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.fa-row--addressed {
+  background-color: var(--color-success-bg);
+}
+
+.fa-row--ignored {
+  background-color: var(--color-surface-2);
+  opacity: 0.7;
+}
+
+/* Type badge */
+.fa-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.fa-badge--bug {
+  background-color: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+.fa-badge--suggestion {
+  background-color: rgba(59,130,246,0.1);
+  color: var(--color-info);
+}
+
+.fa-badge--general {
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.fa-badge--new_topic {
+  background-color: rgba(34,197,94,0.12);
+  color: #16a34a;
+}
+
+/* Status pill */
+.fa-status {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.fa-status--pending {
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.fa-status--addressed {
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.fa-status--ignored {
+  background-color: var(--color-accent-bg);
+  color: var(--color-accent);
+}
+
+/* Message cell */
+.fa-message {
+  max-width: 320px;
+  word-break: break-word;
+}
+
+.fa-page-url {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-subtle);
+  font-size: 0.8rem;
+}
+
+.fa-user {
+  font-family: monospace;
+  font-size: 0.8rem;
+  color: var(--color-text-subtle);
+}
+
+.fa-date {
+  white-space: nowrap;
+  color: var(--color-text-subtle);
+  font-size: 0.8rem;
+}
+
+/* Action buttons */
+.fa-actions {
+  display: flex;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.fa-btn {
+  padding: 0.25rem 0.6rem;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: opacity 0.15s;
+  font-weight: 500;
+}
+
+.fa-btn:hover {
+  opacity: 0.85;
+}
+
+.fa-btn--addressed {
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+  border-color: var(--color-border-strong);
+}
+
+.fa-btn--addressed.active {
+  background-color: var(--color-success);
+  color: #fff;
+  border-color: var(--color-success);
+}
+
+.fa-btn--ignored {
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+  border-color: var(--color-border-strong);
+}
+
+.fa-btn--ignored.active {
+  background-color: var(--color-accent-hover);
+  color: #fff;
+  border-color: var(--color-accent-hover);
+}
+
+.fa-btn--replace {
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning);
+  border-color: var(--color-warning-border);
+}
+
+.fa-btn--replace:hover:not(:disabled) {
+  background-color: rgba(234,179,8,0.18);
+  opacity: 1;
+}
+
+.fa-btn--replace:disabled {
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
+  border-color: var(--color-success-border);
+  cursor: default;
+  opacity: 1;
+}
+
+.fa-video-link {
+  font-size: 0.75rem;
+  color: var(--color-info);
+  text-decoration: none;
+  margin-left: 0.25rem;
+}
+
+.fa-video-link:hover {
+  text-decoration: underline;
+}

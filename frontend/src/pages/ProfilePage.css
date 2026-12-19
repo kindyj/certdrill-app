@@ -1,0 +1,492 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;600&display=swap');
+
+/* ── Page shell ────────────────────────────────────────────── */
+.profile-page {
+  min-height: 100vh;
+  background: var(--color-bg);
+  padding: 48px 24px 80px;
+  font-family: 'Outfit', sans-serif;
+  color: var(--color-text);
+}
+
+.profile-inner {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+/* ── Header card ────────────────────────────────────────────── */
+.profile-header {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  padding: 28px 32px;
+}
+
+.profile-avatar {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 22px;
+  font-weight: 600;
+  color: #fff;
+  flex-shrink: 0;
+  letter-spacing: -1px;
+}
+
+.profile-header-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-name {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--color-text);
+  margin: 0 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-email {
+  font-size: 14px;
+  color: var(--color-text-subtle);
+  margin: 0;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.profile-signout-btn {
+  background: transparent;
+  border: 1px solid var(--color-border-md);
+  border-radius: 8px;
+  color: var(--color-text-muted);
+  font-family: 'Outfit', sans-serif;
+  font-size: 14px;
+  padding: 8px 18px;
+  cursor: pointer;
+  transition: border-color 0.2s, color 0.2s;
+  flex-shrink: 0;
+}
+
+.profile-signout-btn:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+/* ── Stats grid ─────────────────────────────────────────────── */
+/* auto-fit rather than a fixed count: the grid was pinned at exactly 4 columns
+   and was already full, so the streak card would have wrapped to a lonely row. */
+.profile-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.profile-stat-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 20px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.profile-stat-value {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--color-accent);
+  line-height: 1;
+}
+
+.profile-stat-label {
+  font-size: 12px;
+  color: var(--color-text-subtle);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  margin-top: 4px;
+}
+
+.profile-stat-sub {
+  font-size: 11px;
+  color: var(--color-text-faint);
+  margin-top: 2px;
+}
+
+/* ── Section headers ────────────────────────────────────────── */
+.profile-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--color-text-faint);
+  margin: 0 0 14px;
+}
+
+/* ── Cert cards ─────────────────────────────────────────────── */
+.profile-cert-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.profile-cert-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+
+.profile-cert-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.profile-cert-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text);
+  line-height: 1.3;
+  flex: 1;
+  margin-right: 8px;
+}
+
+.profile-cert-pct {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.profile-cert-pct.high  { color: #10b981; }
+.profile-cert-pct.mid   { color: var(--color-accent); }
+.profile-cert-pct.low   { color: #ef4444; }
+
+.profile-cert-bar-track {
+  height: 4px;
+  background: var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.profile-cert-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.6s ease;
+}
+
+.profile-cert-bar-fill.high  { background: #10b981; }
+.profile-cert-bar-fill.mid   { background: var(--color-accent); }
+.profile-cert-bar-fill.low   { background: #ef4444; }
+
+.profile-cert-meta {
+  font-size: 12px;
+  color: var(--color-text-faint);
+  display: flex;
+  gap: 12px;
+}
+
+.profile-cert-vendor {
+  font-size: 11px;
+  color: var(--color-text-dimmer);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* ── Focus Areas ────────────────────────────────────────────── */
+.profile-focus-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* A real <button>, not a click handler on a div: these are the primary way into a
+   weak topic, so they have to be reachable by keyboard and announce as actionable. */
+.profile-focus-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 14px 20px;
+  font-family: 'Outfit', sans-serif;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.profile-focus-row:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+}
+
+/* These are the only elements in the app that override the UA focus ring, so the
+   replacement has to clear 3:1 against the page in BOTH themes on its own. */
+.profile-focus-row:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.profile-focus-row:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.profile-focus-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text);
+  flex: 0 0 34%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-focus-bar-track {
+  display: block;
+  flex: 1;
+  height: 4px;
+  background: var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.profile-focus-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.6s ease;
+}
+
+.profile-focus-bar-fill.high { background: #10b981; }
+.profile-focus-bar-fill.mid  { background: var(--color-accent); }
+.profile-focus-bar-fill.low  { background: #ef4444; }
+
+.profile-focus-count {
+  font-size: 12px;
+  color: var(--color-text-faint);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .profile-focus-row {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .profile-focus-name {
+    flex: 1 0 100%;
+  }
+}
+
+/* ── Goals ──────────────────────────────────────────────────── */
+.profile-goals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.profile-goal-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.profile-goal-days {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--color-accent);
+  min-width: 52px;
+  line-height: 1;
+}
+
+.profile-goal-days.overdue {
+  color: #ef4444;
+}
+
+.profile-goal-days-label {
+  font-size: 10px;
+  color: var(--color-text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-top: 2px;
+}
+
+.profile-goal-info {
+  flex: 1;
+}
+
+.profile-goal-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text);
+  margin-bottom: 2px;
+}
+
+.profile-goal-date {
+  font-size: 12px;
+  color: var(--color-text-subtle);
+}
+
+/* ── Empty / loading states ─────────────────────────────────── */
+.profile-empty {
+  font-size: 13px;
+  color: var(--color-text-dimmer);
+  padding: 12px 0;
+}
+
+.profile-loading {
+  font-size: 13px;
+  color: var(--color-text-faint);
+  padding: 12px 0;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* ── Responsive ─────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  .profile-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .profile-header {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .profile-signout-btn {
+    width: 100%;
+    text-align: center;
+  }
+}
+
+/* ── Progress history charts ────────────────────────────────── */
+/* Wider min than the old 280px: these now carry a 30-day window and two series, and
+   they became unreadable squeezed three-up. */
+.progress-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 12px;
+}
+
+.progress-chart-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 16px 18px 12px;
+}
+
+.progress-chart-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  margin: 0 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 640px) {
+  .progress-charts-grid { grid-template-columns: 1fr; }
+}
+
+/* ── Goal confidence bar ────────────────────────────────────── */
+.profile-goal-confidence {
+  margin-top: 8px;
+}
+
+.profile-goal-conf-bar-track {
+  height: 4px;
+  background: var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+
+.profile-goal-conf-bar-fill {
+  height: 100%;
+  background: var(--color-accent);
+  border-radius: 2px;
+  transition: width 0.6s ease;
+}
+
+.profile-goal-pace {
+  margin-top: 6px;
+}
+
+.profile-pace-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.profile-pace-label {
+  font-size: 11px;
+  color: var(--color-text-subtle);
+  width: 32px;
+  flex-shrink: 0;
+}
+
+.profile-pace-bar-track {
+  flex: 1;
+  height: 6px;
+  background: var(--color-border);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.profile-pace-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.4s ease;
+}
+
+.profile-pace-bar-time       { background: var(--color-info); }
+.profile-pace-bar-confidence { background: var(--color-success); }
+
+.profile-pace-pct {
+  font-size: 11px;
+  color: var(--color-text-subtle);
+  width: 28px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.profile-pace-status {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 2px 0 0;
+}
+
+.profile-pace-status--ahead   { color: var(--color-success); }
+.profile-pace-status--ontrack { color: var(--color-info); }
+.profile-pace-status--behind  { color: var(--color-error); }
+
+.profile-pace-detail {
+  font-size: 11px;
+  color: var(--color-text-faint);
+  margin: 0;
+}

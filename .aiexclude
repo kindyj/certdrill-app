@@ -1,0 +1,10 @@
+# Files AI coding tools must not read into context (rubric D5.3).
+# Keeps secrets and credential-bearing config out of AI prompts.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+# Local tool configuration.
+.claude/settings.local.json

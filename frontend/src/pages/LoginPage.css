@@ -1,0 +1,299 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@300;400;500;600&display=swap');
+
+/* ── Root ───────────────────────────────────────────────── */
+.lp-root {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg);
+  overflow: hidden;
+}
+
+/* Top accent bar */
+.lp-root::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-accent) 20%,
+    var(--color-accent) 80%,
+    transparent 100%
+  );
+  z-index: 10;
+}
+
+/* ── Background ─────────────────────────────────────────── */
+.lp-bg-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    circle,
+    var(--color-border-md) 1px,
+    transparent 1px
+  );
+  background-size: 28px 28px;
+  pointer-events: none;
+}
+
+.lp-bg-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -52%);
+  width: 720px;
+  height: 720px;
+  background: radial-gradient(
+    circle,
+    rgba(249, 115, 22, 0.07) 0%,
+    transparent 62%
+  );
+  pointer-events: none;
+}
+
+/* Floating cert names */
+.lp-bg-words {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lp-bg-word {
+  position: absolute;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-border-md);
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* ── Animations ─────────────────────────────────────────── */
+@keyframes lp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lp-pulse-glow {
+  0%,
+  100% {
+    box-shadow: 0 4px 20px rgba(249, 115, 22, 0.15),
+                0 0 0 0 rgba(249, 115, 22, 0);
+  }
+  50% {
+    box-shadow: 0 4px 32px rgba(249, 115, 22, 0.3),
+                0 0 0 6px rgba(249, 115, 22, 0.06);
+  }
+}
+
+/* ── Panel ──────────────────────────────────────────────── */
+.lp-panel {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  max-width: 400px;
+  padding: 0 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ── Icon mark ──────────────────────────────────────────── */
+.lp-mark {
+  margin-bottom: 22px;
+  animation: lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+
+.lp-mark-svg {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 0 12px rgba(249, 115, 22, 0.35));
+}
+
+/* ── Wordmark ───────────────────────────────────────────── */
+.lp-wordmark {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  margin: 0 0 18px;
+  animation: lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.lp-w-smart {
+  color: var(--color-text);
+}
+
+.lp-w-study {
+  color: var(--color-accent);
+}
+
+/* ── Tagline ────────────────────────────────────────────── */
+.lp-tagline {
+  font-family: 'Outfit', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 300;
+  color: var(--color-text-muted);
+  line-height: 1.7;
+  margin: 0 0 26px;
+  animation: lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.21s both;
+}
+
+.lp-tagline-em {
+  color: var(--color-text);
+  font-weight: 400;
+}
+
+/* ── Divider ────────────────────────────────────────────── */
+.lp-divider-line {
+  width: 52px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(249, 115, 22, 0.5),
+    transparent
+  );
+  margin: 0 auto 26px;
+  animation: lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.29s both;
+}
+
+/* ── Feature pills ──────────────────────────────────────── */
+.lp-features {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 32px;
+}
+
+.lp-feature {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 13px 5px 10px;
+  border: 1px solid var(--color-accent-bg-2);
+  border-radius: 100px;
+  background: var(--color-accent-bg);
+  font-family: 'Outfit', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--color-text-muted);
+  letter-spacing: 0.01em;
+  animation: lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lp-feature-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+/* ── CTA Button ─────────────────────────────────────────── */
+.lp-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 15px 28px;
+  background: var(--color-accent);
+  border: none;
+  border-radius: 8px;
+  font-family: 'Outfit', sans-serif;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+  transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+  animation:
+    lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.5s both,
+    lp-pulse-glow 2.8s ease-in-out 1.8s infinite;
+  margin-bottom: 16px;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Shimmer sweep on the button */
+.lp-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.15) 50%,
+    transparent 60%
+  );
+  transform: translateX(-100%);
+  transition: transform 0.4s ease;
+}
+
+.lp-btn:hover::after {
+  transform: translateX(100%);
+}
+
+.lp-btn:hover {
+  background: var(--color-accent-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 36px rgba(249, 115, 22, 0.45);
+  animation-name: lp-rise; /* pause pulse while hovered */
+}
+
+.lp-btn:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 16px rgba(249, 115, 22, 0.3);
+}
+
+.lp-btn-arrow {
+  font-size: 1.05rem;
+  transition: transform 0.2s ease;
+  display: inline-block;
+}
+
+.lp-btn:hover .lp-btn-arrow {
+  transform: translateX(4px);
+}
+
+/* ── Footer note ────────────────────────────────────────── */
+.lp-note {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.6rem;
+  font-weight: 400;
+  color: var(--color-border-strong);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  animation: lp-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.58s both;
+}
+
+/* ── Responsive ─────────────────────────────────────────── */
+@media (max-width: 480px) {
+  .lp-wordmark {
+    font-size: 2.4rem;
+  }
+
+  .lp-panel {
+    padding: 0 20px;
+  }
+}

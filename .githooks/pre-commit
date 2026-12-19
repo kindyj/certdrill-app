@@ -1,0 +1,16 @@
+#!/bin/sh
+# Scan staged changes for secrets before they enter a commit (pairs with the
+# gitleaks CI job). Best-effort: if gitleaks is not on PATH we skip cleanly —
+# the BLOCKING gitleaks job in .github/workflows/ci.yml is the universal net.
+# Install locally to activate this leg:
+#   winget install gitleaks   (Windows)   |   brew install gitleaks   (macOS)
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks not on PATH — skipping staged secret scan (CI still scans)." >&2
+  exit 0
+fi
+if gitleaks protect --staged --redact --no-banner; then
+  exit 0
+fi
+echo "pre-commit: BLOCKING — a secret was detected in the staged diff." >&2
+echo "pre-commit: remove it before committing, and ROTATE it if it was ever a real credential." >&2
+exit 1

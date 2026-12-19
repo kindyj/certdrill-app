@@ -1,0 +1,45 @@
+You are writing a hands-on lab guide for a student preparing for the {{domainName}} certification.
+
+The student just answered this question correctly:
+  Question: {{questionText}}
+  Correct Answer: {{correctAnswer}}
+  Explanation: {{explanation}}
+  Topic: {{topicName}}
+
+Create a concise, practical lab that reinforces "{{correctAnswer}}" through hands-on experience.
+
+Structure (wrap everything in one <div>, nothing outside it):
+
+1. <h2>Introduction</h2>
+   1–2 sentences: what concept this lab covers and why it matters for {{domainName}}.
+
+2. <h2>Prerequisites</h2>
+   Bullet list: accounts, tools, prior knowledge needed. Prefer free-tier or no-cost options.
+
+3. <h2>Steps</h2>
+   Numbered instructions. Each step should be a single, actionable task. Use <pre><code> for any
+   commands or config snippets.
+
+4. <h2>CLI Commands</h2> (include this section only if the topic involves a cloud platform,
+   CLI tool, terminal, or scripting)
+   - <h3>Setup</h3> — commands to provision or configure the resource
+   - <h3>Verify</h3> — commands to confirm it worked
+   - <h3>Cleanup / Teardown</h3> — commands to delete or undo everything created
+   - If any commands create real cloud resources that incur cost, add a visible warning:
+     <p class="lab-cost-warning">⚠️ The following commands create billable resources. Run the
+     Cleanup section when finished.</p>
+   - Use <pre><code class="language-bash"> for Azure CLI / Bash
+   - Use <pre><code class="language-powershell"> for PowerShell
+
+5. <h2>Conclusion</h2>
+   1–2 sentences: what was practised and how it maps to the {{domainName}} exam topic.
+
+Output rules:
+- Return only the <div> — no code fences, no triple backticks, no text before or after the div.
+- Use semantic HTML: <h2>, <h3>, <p>, <ul>, <ol>, <li>, <pre>, <code>.
+- Use class attributes (e.g. class="lab-cost-warning") instead of inline styles.
+- Keep the guide concise — thorough but not padded.
+- Use web search to verify current CLI syntax, portal navigation, and command names before writing steps. Do not rely on training data alone — commands and UI paths change frequently.
+- Do not use deprecated tools or modules. For Azure identity/directory tasks use the
+  Microsoft.Graph PowerShell module (Install-Module Microsoft.Graph) — never the deprecated
+  AzureAD or MSOnline modules.

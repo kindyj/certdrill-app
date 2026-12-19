@@ -1,0 +1,166 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+**CertDrill** is a study site for certification exams (certdrill.com): a React frontend, an Express backend and one PostgreSQL database, built around active recall with AI-generated questions and AI grading.
+
+## This repository is public; a private one sits beside it
+
+**Everything attached to this repository is public:** files, commit messages, branch names, pull request titles, bodies and review comments, code comments and test names. Nothing secret or personal goes in any of them.
+
+| | Public: `kindyj/certdrill-app` (this repo) | Private: `kindyj/certdrill` |
+| --- | --- | --- |
+| Holds | all code, CI and the two deploy workflows | every issue, the board (Project 1), planning and operations notes, the pre-split git history |
+| Takes code changes | yes, all of them | no |
+
+- **A bare `#N` anywhere in this repo is an issue or pull request on the private repo** (the code was split out on 2026-12-18 and its comments predate that). Cite one of this repo's own pull requests as `kindyj/certdrill-app#N`.
+- **Every issue is filed on the private repo,** with `gh issue create -R kindyj/certdrill`. Issues are switched off here. Never transfer or copy a private issue's text into this repo.
+- **A pull request here closes its issue with the full form:** `Fixes kindyj/certdrill#N`. The short `Fixes #N` would point at this repo.
+- **The private checkout is the folder beside this one whose `origin` is `kindyj/certdrill`** (`git -C <folder> remote get-url origin`). Before reviewing a pull request or working on anything about security, abuse, cost or hosting, read its `CLAUDE.md` first and follow what it says to read. If that checkout is not on the machine, stop and say so.
+
+### What may be written here
+
+- **The test:** could a stranger use the description to abuse the site, cost the owner money, take it down or reach someone else's data? If yes, or if unsure, it stays private.
+- **Never describe a weakness here until its fix is deployed.** That covers how a limit can be got round, what an attacker would send, which protection is missing, and what was measured. Write it on the private issue or in the register.
+- **A fix for a weakness gets a neutral branch name, title and body** ("Tighten request handling") that say what the change does, not how the gap is used. The diff is public once pushed, so keep code comments and test names to what the code does.
+- **A review comment carries the verdict and only the findings that are safe to publish.** A reviewer returns security findings to the session that launched it, which records them privately; if one blocks the change, the comment says "Verdict: REQUEST CHANGES" and that the reason was returned privately. Brief every reviewer with this rule.
+- **Public text that already describes an unfixed weakness is reported to Josh,** who decides whether it is edited. An edit draws attention and the history keeps the old text.
+
+## How work ships
+
+`master` is branch-protected (strict, admins included). Everything goes branch → pull request → merge, and **a merge that touches `backend/**` or `frontend/**` deploys to production.**
+
+```bash
+git config core.hooksPath .githooks   # once per clone: pre-push (blocks master) + pre-commit (gitleaks)
+```
+
+A pull request merges when four required checks are green: **`secret-scan`, `backend`, `frontend`, `schema-drift`**, the four jobs in `.github/workflows/ci.yml`.
+
+- **Adding a job to `ci.yml` does not make it required.** The contexts list in branch protection does.
+- **Strict means up to date with `master`.** After any merge, every other open pull request must be updated (`gh pr update-branch N`) and pass again, so a stack merges one at a time.
+- **`schema-drift` fails a branch whose `backend/migrations/` is ahead of production.** It reads `GET /ready` on the live app, needs no secret, and fails closed when it cannot read the answer. It blocks every pull request while any migration is unapplied.
+- **The npm-audit gates fail only on high or critical advisories that have a non-breaking fix.** Never weaken the gate to clear a failure. Check a fix with the gate's own filter from `ci.yml` (`severity` plus `fixAvailable === true` over `npm audit --json`), not by reading `npm audit`'s summary.
+- **When `npm audit fix` stops with `ERESOLVE` naming react and msal, add an `overrides` entry in `frontend/package.json`** (it already carries some), then `npm install --legacy-peer-deps`. The conflict is `@azure/msal-react` peering on an older react, the same one `npm ci --legacy-peer-deps` works around in CI; it only blocks the tree rewrite.
+- **CI never builds or tests the frontend.** Run `npm run build` in `frontend/` before merging a frontend change. The backend has tests (`npm test` in `backend/`).
+- **A deploy takes about two minutes to serve new code** after the workflow reports success. Poll for a marker in a response instead of trusting the workflow's conclusion.
+
+## Architecture
+
+### Authentication
+
+- The frontend signs in through Azure AD B2C with MSAL (`authconfig.js`). Every authenticated API call goes through the `useAuthFetch` hook, which adds and refreshes the token.
+- The backend validates the JWT (`middleware/auth.js`), resolves the user from the token (`middleware/resolveUser.js`), and gates admin routes with `middleware/adminOnly.js`.
+- Roles are stored in the `user_roles` table. The frontend reads them from `GET /api/me` through `useRoles()` (`src/context/RolesContext.js`).
+
+### AI
+
+- **Question generation:** `functions/generateQuestion.js`, which holds the only `INSERT INTO questions` in the backend.
+- **Grading:** free-text answers are compared with the stored answer by embedding similarity (`functions/similarity.js`, `functions/getEmbeddingsFromOpenAI.js`); the same embeddings stop duplicate questions.
+- **Lab guides:** `routes/newLabGuide.js`. **YouTube links:** `functions/callYoutube.js`.
+- **Comment moderation:** `routes/questionComments.js` sends each new comment to the moderation API and rejects flagged text with a 400.
+- **Prompts live in `backend/prompts/*.txt`,** never inline in JS.
+
+### Cron jobs (`server.js`)
+
+All are registered with `{ timezone: 'UTC' }`.
+
+| Schedule (UTC) | Job | What it does |
+| --- | --- | --- |
+| `0 0 * * *` | `generateTodayQuestion` | the daily question |
+| `0 0-21/3` + `30 1-22/3` | `generateDeficitQuestion` | largest deficit first |
+| `10 0-21/3` + `40 1-22/3` | `generateNearCompleteQuestion` | smallest deficit first |
+| `20 0-21/3` + `50 1-22/3` | `generateLowestCountQuestion` | fewest questions first |
+| `0 2 * * *` | `checkVideoRatings` | alerts on low-rated videos |
+| `0 3 * * *` | `validityCheck` | soft-deletes questions scoring ≤89 (sets `deleted_at`) |
+| `0 4 * * *` | `validateTopic` | topic URLs and currency |
+| `0 9 * * 1` | `linkedinWeeklyPost` | Question of the Week |
+| `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
+
+`labGuideRunner` is commented out on purpose because of its cost per run. Do not re-enable it.
+
+### Pausing question generation: `QUESTION_GENERATION_PAUSED`
+
+One environment variable stops every path that creates a question. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused|running`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
+
+- **The choke point in `generateQuestion.js` sits above the function's `try`.** Its `finally` records AI usage, so a guard inside the `try` would log spend for a paused tick.
+- **Each generation cron checks the pause above its `isRunning` latch.** Below it, a paused tick leaves the latch set and later runs never start.
+- **`routes/newQuestion.js` answers 503** so the UI can say so.
+- **Parsing fails safe.** `false`/`0`/`no`/`off`/empty resume; any other set value pauses. An absent variable is handled before that list: do not fold the two branches together (`generationPause.test.js` holds the line).
+- **Study's Replace button deletes before it generates,** so it is hidden while paused and its handler refuses as well. Keep both.
+- **`backend/.env` is not deployed.** Setting the variable there affects a local server only; production reads the app setting. Set it locally as well, so a local server registers its crons paused.
+
+### Soft-deleted questions
+
+`validityCheck` (and the admin check-validity route, which has its own copy of the logic) sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. It never touches `user_answers`.
+
+- **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the LinkedIn post, the admin lists, and `validityCheck`'s own candidate query.
+- **`routes/profile.js` and the admin activity feed deliberately do not filter,** so a user's history and streak are unchanged when a question is withdrawn. Do not add the filter there.
+
+### `topics.expected_exam_questions`
+
+How many questions the real exam asks on the topic. The bank targets twice that. A topic with no exam is stored as `50`, never `0`. `0` is a retired marker: `generateLowestCountQuestion.js` treats it as 50, and adding `WHERE expected_exam_questions > 0` anywhere changes nothing, because the deficit arithmetic already excludes the row. There is no way to mute a topic; add a column if one is wanted.
+
+### Rate limiting
+
+Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimiters.js`, feedback in `middleware/feedbackLimiter.js`; `middleware/checkQuota.js` adds a daily count per user on the generation routes.
+
+- **A limiter lives in `middleware/`, never inline in `server.js`.** `server.js` listens on require, so nothing defined in it can be imported by a test, and express-rate-limit reports a bad configuration with `console.error` and keeps serving.
+- **A limiter is proven only by a test that receives a 429** (`aiLimiters.test.js`, `feedbackLimiter.test.js`). "The server booted" proves nothing.
+- **Test the wiring too:** lift the literal mount line out of `server.js` at run time and run it against `app.listen(0)`, so removing the limiter from `server.js` fails the test. Run the negative half and confirm it fails.
+- **The two admin limiters set `skipFailedRequests: false` on purpose,** unlike the others. Do not fold them back into the shared options.
+- **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
+
+### Feedback is also the admin alert queue
+
+Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every other `type` (`question_flag`, `question_validity`, `video_rating`, `topic_validation`, `new_topic`) is written by the server and never through that route, which is why the route accepts only the three user types.
+
+**Any handler that calls a string method on a request field checks it with `typeof` first, before the `try`.**
+
+## The database
+
+**There is no staging database. Treat every migration as a production change.**
+
+- **Nothing runs migrations on deploy or at startup.** Apply a migration to production first, then merge the code that reads it. `schema-drift` enforces the order.
+- **`npm run migrate` applies everything pending.** Compare `backend/migrations/` with the applied list from `GET /ready` before running it, and never run it to test a connection.
+- **Schema changes go through `node-pg-migrate` only.**
+- **The app and the migration tool read different settings:** the app's pool uses `DB_USER`, `DB_HOST`, `DB_NAME`, `DB_PASSWORD`; `node-pg-migrate` uses `DATABASE_URL`.
+- **Verify a deploy with `GET /ready`, not `GET /health`.** `/ready` answers 503 and names the pending migrations when the build is ahead of the schema. `/health` reports the same in its body (`schema: ok|drift|unknown`) and stays 200 by design, because the host probes it; `functions/schemaDriftRoutes.test.js` pins that. Never make `/health` answer 503 for drift or for a paused generator.
+
+### `user_answers` counts attempts, not questions
+
+There is no unique constraint on `(user_id, question_id)`, and the study loop serves failures again.
+
+- **Accuracy and question counts use first attempts only:** `DISTINCT ON (question_id) … ORDER BY question_id, created_at`. A plain `COUNT(*)` over-counts the questions a user got wrong.
+- **The one exception is the Profile "Recall accuracy" tile,** which is attempt-weighted on purpose and named to say so.
+- **Confidence collapses per question by `MAX`,** not by first attempt: accuracy asks whether you knew it the first time, confidence asks how well you know it now. The cumulative chart sums per-question increases so it never falls.
+
+### Study order is spaced repetition
+
+Each `(user, question)` has a row in `user_question_srs`. Both study queries in `routes/questions.js` serve due questions first; a missing row means due now. `functions/srs.js` schedules on every answer and rating: wrong is due now, Low 1 day, Medium 3, High 7 then doubling to a cap of 180. Scheduling is best-effort, so a failure there never fails a recorded answer. Order comes from `next_review_at`; confidence is for display only.
+
+### Testing without a database
+
+- **To run shipped SQL,** shadow the real tables with same-named CTEs over a `VALUES` list and run the query text unchanged.
+- **To test middleware,** copy its configuration out of `server.js`, `app.listen(0)`, and send real HTTP.
+- **Make a fake pool hold state when the guard is inside the SQL.** A pool that only records queries lets `assert.match(text, /COALESCE/)` pass for a query that does the wrong thing. Have it interpret the `SET` forms the code ships and throw on anything else (`fetchYoutubeCache.test.js` is the example).
+- **Delete each guard in turn and watch the right test fail.** A guard no test can tell apart from its absence is removed, not kept.
+- **Install a stub before requiring the router.** `routes/questions.js` binds its helpers at require time, so a stub put in `require.cache` afterwards is never called and the test passes against the real thing.
+
+## Design intent
+
+**Free-text answers are permanent.** `FreeTextAnswerForm.js` → `/api/compute-similarity` is the core of the product, not a fallback behind multiple choice.
+
+## Environment variables
+
+Frontend (`frontend/.env`): `REACT_APP_API_URL`, `REACT_APP_REDIRECT_URI`. Backend: see `backend/.env.example`.
+
+## Conventions
+
+- **File names:** PascalCase for React components, camelCase for backend routes and functions.
+- **Windows renames:** the disk is case-insensitive. Rename in two steps for a case-only change (`mv Old.js _tmp.js && mv _tmp.js old.js`), and confirm a new file exists on disk before deleting the one it replaces.
+
+## The board
+
+Issues live on the private repo and appear on the CertDrill board ([Project 1](https://github.com/users/kindyj/projects/1)) by the board's own auto-add rule. When you pick up an issue, move its card to **In progress**; when you open the pull request, move it to **In review**. The board sets **Done** itself. Moving *Backlog → Ready* is Josh's call.
+
+Leave branches starting `manager/` alone, and issues labelled `in progress`.

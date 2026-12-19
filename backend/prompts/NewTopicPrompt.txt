@@ -1,0 +1,33 @@
+You are helping catalog a new topic: "{{topic}}"
+Domain (broad area): {{domain}}
+Group (sub-area): {{group}}
+
+Other topics already in this group: {{groupTopics}}
+
+All available domains and groups in the system:
+{{domainsAndGroups}}
+
+Return only valid JSON. Do not include any code fences or triple backticks.
+
+{
+  "officialName": "The official or canonical name of this topic",
+  "examNumber": "Exam/course code if applicable (e.g. SY0-701, D426), or null",
+  "vendor": "Issuing body, school, or organization (e.g. CompTIA, Western Governors University), or null if not applicable",
+  "upperLimitQuestions": Number of questions on the official exam/assessment, or 50 if not applicable,
+  "officialUrl": "The canonical URL of the official certification or exam page (e.g. https://learn.microsoft.com/en-us/credentials/certifications/azure-administrator/), or null if not applicable",
+  "labGuideViable": true if the topic involves hands-on software, systems, or tools a learner could practice in a lab (e.g. cloud platforms, Linux, programming, networking, databases); false for pure knowledge topics, trivia, history, or anything with no practical lab component,
+  "belongsInThisGroup": true if this topic genuinely belongs in the specified domain and group, false if it clearly belongs elsewhere,
+  "suggestedDomain": "The correct domain name from the available list if belongsInThisGroup is false, otherwise null",
+  "suggestedGroup": "The correct group name from the available list if belongsInThisGroup is false, otherwise null"
+}
+
+Use the domain and group for context when deciding what is relevant:
+- For certifications: fill all fields where known
+- For college courses: officialName is the course name, examNumber is the course code, vendor is the school
+- For hobbies or general topics: officialName only; set examNumber and vendor to null, upperLimitQuestions to 50
+- Certifications / software tools → labGuideViable: true
+- Trivia / pure knowledge / history / physical skills → labGuideViable: false
+
+For belongsInThisGroup: use the primary purpose of the topic, not secondary overlap. A cloud certification belongs in Cloud even if it has security content. A security certification belongs in Security even if it covers cloud platforms. Only return true if the selected group is genuinely the best fit from the available list — not just plausible.
+
+If you do not recognize the topic at all, return null for every field.

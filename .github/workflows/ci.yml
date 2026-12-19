@@ -1,0 +1,215 @@
+# CI / PR gate for CertDrill.
+#
+# SEPARATE from the Azure deploy workflows (backend.yml / frontend.yml): this
+# workflow NEVER deploys and NEVER writes to the repo. It only gates. It runs on every push, every PR, and on demand.
+#
+# Two-tier philosophy, for any check ADDED IN FUTURE: a check is BLOCKING only
+# when it is known to pass today. A pre-existing backlog runs ADVISORY
+# (continue-on-error: true) until it is cleared, THEN the continue-on-error line
+# is deleted to promote it to blocking.
+#
+# EVERY check below is BLOCKING today — there is no `continue-on-error` anywhere
+# in this file. All six were promoted on 2026-07-11.
+#
+# Status (2026-07-11, measured):
+#   secret-scan (gitleaks) ...... BLOCKING  (no known leaks)
+#   backend  eslint ............. BLOCKING  (backlog cleared 2026-07-11; --max-warnings=0)
+#   backend  node --test ........ BLOCKING  (tests ship green here)
+#   backend  npm audit ......... BLOCKING  (backlog cleared via npm audit fix, 2026-07-11)
+#   frontend eslint ............. BLOCKING  (0 warnings after the exhaustive-deps fixes; --max-warnings=0)
+#   frontend npm audit ......... BLOCKING  (fails on high/critical advisories with a non-breaking fix)
+#   schema-drift ................ BLOCKING  (added + armed 2026-07-21, #115)
+#
+# ⚠️ A job only BLOCKS a merge once its name is in the branch-protection required
+# checks — adding it to this file is NOT enough. `schema-drift` was added to
+# required checks on 2026-07-21, so the four contexts are now:
+#   secret-scan, backend, frontend, schema-drift
+# If you add another job here, arm it the same way or it is decoration.
+#
+# PROMOTE an advisory check by clearing its backlog, re-running green, then
+# deleting the `continue-on-error: true` line on that step.
+#
+# Do NOT add a `paths:` filter — a required status check that never runs leaves
+# PRs stuck "Expected — waiting". CI must run on every push and PR.
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # Secret scanning. gitleaks-action is free for user-owned repos (kindyj).
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history so gitleaks scans every commit in the range
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps # devDeps needed (eslint); no --omit=dev here
+
+      # BLOCKING: backlog cleared 2026-07-11 (npm run lint uses --max-warnings=0).
+      - name: ESLint
+        run: npm run lint
+
+      # BLOCKING: built-in runner, zero install. Ships green in this change.
+      - name: Unit tests
+        run: node --test
+
+      # BLOCKING: backlog cleared 2026-07-11. Gate:
+      # fails ONLY on a high/critical advisory with a non-breaking fix
+      # (fixAvailable === true), and FAILS CLOSED on a missing/invalid report.
+      - name: npm audit gate
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e '
+            const fs = require("fs");
+            let d;
+            try { d = JSON.parse(fs.readFileSync("npm-audit.json", "utf8")); }
+            catch { console.error("audit: unreadable/invalid JSON — failing closed"); process.exit(1); }
+            if (d.error) { console.error("audit: npm reported error — failing closed"); process.exit(1); }
+            if (!d.vulnerabilities) { console.error("audit: no vulnerabilities key (schema change?) — failing closed"); process.exit(1); }
+            const bad = Object.entries(d.vulnerabilities).filter(
+              ([n, v]) => ["high", "critical"].includes(v.severity) && v.fixAvailable === true);
+            if (bad.length) {
+              console.error("audit: high/critical advisories with a non-breaking fix (run `npm audit fix`):");
+              for (const [n] of bad) console.error("  - " + n);
+              process.exit(1);
+            }
+            console.log("audit: clean (no fixable high/critical)");
+          '
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps # react 19 / msal peer ranges require this
+
+      # BLOCKING: 0 warnings after the exhaustive-deps fixes. --max-warnings=0 is
+      # load-bearing — plain eslint exits 0 on warnings, so without it this is a no-op.
+      # Uses react-scripts' bundled ESLint 8 + the react-app config in package.json.
+      - name: ESLint
+        run: npx eslint src --ext .js,.jsx --max-warnings=0
+
+      # BLOCKING: same gate logic as backend. Do NOT "fix" a future failure here by
+      # weakening the gate.
+      - name: npm audit gate
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e '
+            const fs = require("fs");
+            let d;
+            try { d = JSON.parse(fs.readFileSync("npm-audit.json", "utf8")); }
+            catch { console.error("audit: unreadable/invalid JSON — failing closed"); process.exit(1); }
+            if (d.error) { console.error("audit: npm reported error — failing closed"); process.exit(1); }
+            if (!d.vulnerabilities) { console.error("audit: no vulnerabilities key (schema change?) — failing closed"); process.exit(1); }
+            const bad = Object.entries(d.vulnerabilities).filter(
+              ([n, v]) => ["high", "critical"].includes(v.severity) && v.fixAvailable === true);
+            if (bad.length) {
+              console.error("audit: high/critical advisories with a non-breaking fix (run `npm audit fix`):");
+              for (const [n] of bad) console.error("  - " + n);
+              process.exit(1);
+            }
+            console.log("audit: clean (no fixable high/critical)");
+          '
+
+  # Schema-drift gate — issue #115.
+  #
+  # Migrations are applied separately from deploys, so this blocks a branch whose
+  # backend/migrations/ holds one production has not applied.
+  #
+  # It asks the running app's public /ready endpoint instead of connecting to
+  # the database, so this job needs no secrets.
+  #
+  # NO SECRETS. Do not "simplify" this into a direct database connection.
+  #
+  # Note it blocks EVERY PR while any migration is unapplied, not just PRs that add
+  # one. That is deliberate: the prod schema is shared, and a branch that merges
+  # while prod is behind inherits the same breakage.
+  schema-drift:
+    name: schema-drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Block if this branch ships a migration prod has not applied
+        env:
+          READY_URL: https://certdrill-api.azurewebsites.net/ready
+        run: |
+          set -euo pipefail
+
+          # /ready returns 503 when prod IS drifted — exactly when we need to read
+          # it — so accept 200 and 503 and fail on anything else. `curl -f` would
+          # abort here with an unhelpful message.
+          code=$(curl -sS --max-time 30 --retry 3 --retry-delay 5 \
+                   -o ready.json -w '%{http_code}' "$READY_URL")
+          echo "GET /ready -> HTTP $code"
+          if [ "$code" != "200" ] && [ "$code" != "503" ]; then
+            echo "::error::Could not read $READY_URL (HTTP $code). Failing closed —"
+            echo "::error::an unreachable app must never read as 'schema in sync'."
+            cat ready.json || true
+            exit 1
+          fi
+
+          # A missing or empty `applied` array means the app could not read
+          # pgmigrations. Treat that as unknown, never as "prod has applied
+          # nothing" — otherwise a response-shape change silently turns this check
+          # into a no-op, which is the #100 failure mode exactly.
+          if ! jq -e '.applied | type == "array" and length > 0' ready.json >/dev/null; then
+            echo "::error::/ready did not return a usable 'applied' array. Failing closed."
+            jq . ready.json || cat ready.json
+            exit 1
+          fi
+
+          jq -r '.applied[]' ready.json | sort -u > prod-applied.txt
+          ls backend/migrations/*.js | xargs -n1 basename | sed 's/\.js$//' | sort -u > repo-migrations.txt
+          echo "prod has applied : $(wc -l < prod-applied.txt)"
+          echo "this branch ships: $(wc -l < repo-migrations.txt)"
+
+          pending=$(comm -23 repo-migrations.txt prod-applied.txt || true)
+          if [ -z "$pending" ]; then
+            echo "schema in sync — every migration in this branch is applied on prod"
+            exit 0
+          fi
+
+          echo "::error::This branch ships migrations production has NOT applied."
+          echo "::error::Apply them BEFORE merging:"
+          echo "$pending" | sed 's/^/::error::  - /'
+          echo ""
+          echo "  cd backend && npm run migrate"
+          echo ""
+          echo "Then re-run this check. See issue #115."
+          exit 1

@@ -1,0 +1,36 @@
+Generate one new multiple-choice question for topic {{topicName}}.
+
+Your answer must follow these rules:
+1. Return only valid JSON—do not include any code fences, triple backticks, or any text outside the JSON.
+2. Use the exact keys: "question_text", "options", "correct_answer", "explanation", "incorrect_explanations", "difficulty", "importance", "youtube_keywords", "example", "docs_url", "key_terms".
+3. "options" must be an array of four strings, and must NOT include any letter or number prefixes (e.g., "A.", "B.", "1)").
+4. "correct_answer" must exactly match one of the four "options" (and also must NOT have any prefix).
+5. "explanation" must explain why the correct answer is correct.
+6. "incorrect_explanations" must be an array of three strings using square brackets, each explaining why one of the incorrect answers is wrong, in the same order as they appear in "options."
+7. "difficulty" must be an integer between 1 and 10, representing the estimated difficulty of the question.
+8. "importance" must be an integer between 1 and 3, where 1 means low importance (rarely covered on the test), 2 means moderate importance, and 3 means high importance (frequently covered on the test).
+9. "youtube_keywords" must be a short single string of keywords that can be used to search youtube for a relevant video.
+10. "example" if applicable, provide a real world example of how the answer might be used. otherwise return "" for example.
+11. "docs_url" must be a URL to the most relevant documentation for the specific concept being tested. Use web search to find it. If no reliable page exists, return "".
+12. Try not to use the answer text in the question.
+13. Only return information that is factual. Search for the current official exam objectives or study guide for {{topicName}} before generating the question — ground the question in what is actually tested on the current exam version.
+14. Do NOT include URLs, hyperlinks, or markdown link syntax (e.g. [text](url)) anywhere in "explanation", "incorrect_explanations", or "example". Plain prose only — no citations, no source references.
+15. "key_terms" must be an array of 2–5 objects, each with "term" (the exact phrase as it appears in the question) and "definition" (one plain-prose sentence). Only include terms a user might genuinely not know — skip obvious or everyday words. No URLs or markdown in definitions.
+
+Use this JSON structure (and nothing else):
+{
+  "question_text": "...",
+  "options": ["...", "...", "...", "..."],
+  "correct_answer": "...",
+  "explanation": "...",
+  "incorrect_explanations": ["...", "...", "..."],
+  "difficulty": ...,
+  "importance": ...,
+  "youtube_keywords": "...",
+  "example": "...",
+  "docs_url": "...",
+  "key_terms": [{ "term": "...", "definition": "..." }]
+}
+
+Here are the questions already asked:
+{{existingQuestionsText}}

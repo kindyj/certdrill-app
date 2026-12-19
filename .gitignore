@@ -1,0 +1,17 @@
+node_modules/
+.env
+# Any .env variant (.env.local, .env.bak-*, ...). .env.example is the committed
+# exception, with placeholders only.
+.env.*
+!.env.example
+*.log
+.claude/
+archive/
+docs/
+
+# Local tooling, not source
+backend/PowerShell/
+
+# Frontend build output
+frontend/build/
+frontend/.env.production

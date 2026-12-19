@@ -1,0 +1,16 @@
+# Code owners for this repository.
+# The owner reviews every change to the files below before merge.
+
+# Default owner for everything in the repo.
+*                                   @kindyj
+
+# --- Heightened-Review Zones (auth / admin authorization / AI spend) ---
+# AI may edit these like any other file, but every diff here demands a deliberate
+# human read before merge — the human-reviewed PR is the gate. CODEOWNERS
+# surfaces the touch so it can't slip through unread.
+/backend/middleware/auth.js         @kindyj
+/backend/middleware/adminOnly.js    @kindyj
+/backend/middleware/resolveUser.js  @kindyj
+/backend/middleware/checkQuota.js   @kindyj
+/backend/server.js                  @kindyj
+/backend/routes/adminCosts.js       @kindyj

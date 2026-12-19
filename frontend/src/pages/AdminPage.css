@@ -1,0 +1,237 @@
+.admin-page {
+  min-height: calc(100vh - 62px);
+  padding: 1.5rem;
+}
+
+.admin-access-denied {
+  text-align: center;
+  margin-top: 4rem;
+  font-size: 1.1rem;
+  color: var(--color-text-subtle);
+}
+
+.admin-layout {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 1.5rem;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.admin-sidebar {
+  position: sticky;
+  top: calc(62px + 1.5rem);
+  height: fit-content;
+  border-right: 1px solid var(--color-border);
+  padding-right: 1rem;
+}
+
+.admin-sidebar-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-subtle);
+  margin-bottom: 0.75rem;
+  padding: 0 10px;
+}
+
+.admin-nav-link {
+  display: block;
+  text-decoration: none;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 7px;
+  transition: color 0.15s ease, background 0.15s ease;
+  margin-bottom: 2px;
+}
+
+.admin-nav-link:hover {
+  color: var(--color-text);
+  background: var(--color-border);
+}
+
+.admin-nav-link--active {
+  color: var(--color-text);
+  background: var(--color-accent-bg-2);
+  border-bottom: 1.5px solid rgba(249, 115, 22, 0.55);
+  border-radius: 7px 7px 5px 5px;
+}
+
+.admin-content {
+  overflow: auto;
+}
+
+/* ── Costs Tab ── */
+
+.costs-date-range {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.costs-range-btn {
+  padding: 0.3rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.costs-range-btn:hover {
+  background: var(--color-border);
+  color: var(--color-text);
+}
+
+.costs-range-btn--active {
+  background: var(--color-accent-bg-2);
+  color: var(--color-text);
+  border-color: rgba(249, 115, 22, 0.55);
+}
+
+.costs-section {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.costs-section-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.costs-loading,
+.costs-empty {
+  color: var(--color-text-subtle);
+  font-size: 0.9rem;
+}
+
+/* Note shown above the activity table. */
+.costs-note {
+  color: var(--color-text-subtle);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: -0.5rem 0 1rem;
+  max-width: 70ch;
+}
+
+.costs-error {
+  color: var(--color-error);
+  font-size: 0.9rem;
+}
+
+.costs-not-configured {
+  color: var(--color-text-subtle);
+  font-size: 0.9rem;
+  font-style: italic;
+}
+
+.costs-table-wrapper {
+  overflow-x: auto;
+}
+
+.costs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.costs-table th {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 2px solid var(--color-border-strong);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.costs-table td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.costs-table tr:last-child td {
+  border-bottom: none;
+}
+
+.costs-summary {
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--color-text-subtle);
+  text-align: right;
+}
+
+.costs-summary strong {
+  color: var(--color-text);
+}
+
+/* ── Cost Projections ── */
+
+.costs-projection {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.costs-projection-subtitle {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--color-text-subtle);
+}
+
+.costs-projection-grid {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr 1fr 1fr;
+  row-gap: 0.5rem;
+  column-gap: 0.5rem;
+  align-items: baseline;
+}
+
+.costs-projection-colhead {
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-subtle);
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.costs-projection-label {
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  text-align: right;
+  padding-right: 1rem;
+  white-space: nowrap;
+}
+
+.costs-projection-value {
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.costs-projection-value--combined {
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.costs-projection-unit {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--color-text-subtle);
+}

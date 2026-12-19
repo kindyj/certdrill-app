@@ -1,0 +1,18 @@
+#!/bin/sh
+# Block direct pushes to master — changes go through a PR (rubric D3/D6).
+#
+# Server-side branch protection also blocks this; the local hook fails fast with
+# a friendly message before the network round-trip. Emergency bypass:
+#   git push --no-verify   (server-side protection still applies).
+protected="master"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/"$protected")
+      echo "pre-push: direct pushes to '$protected' are blocked. Open a PR instead:" >&2
+      echo "  git switch -c my-change && git push -u origin my-change && gh pr create" >&2
+      echo "  (emergency local bypass: git push --no-verify)" >&2
+      exit 1
+      ;;
+  esac
+done
+exit 0

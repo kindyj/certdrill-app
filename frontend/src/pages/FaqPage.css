@@ -1,0 +1,130 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&family=Outfit:wght@300;400;500;600;700&display=swap');
+
+.faq-page {
+    min-height: 100vh;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: 'Outfit', sans-serif;
+}
+
+.faq-inner {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 80px 24px 100px;
+}
+
+.faq-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    color: var(--color-accent);
+    text-transform: uppercase;
+    margin: 0 0 16px;
+}
+
+.faq-title {
+    font-size: clamp(32px, 5vw, 52px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--color-text);
+    margin: 0 0 56px;
+    padding-bottom: 32px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+/* ── Sections ── */
+.faq-section {
+    margin-bottom: 40px;
+    padding-bottom: 40px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.faq-section:last-of-type {
+    border-bottom: none;
+}
+
+.faq-h2 {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--color-text);
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+}
+
+/* ── Accordion ── */
+.faq-item {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0;
+}
+
+.faq-item:last-child {
+    border-bottom: none;
+}
+
+.faq-question {
+    list-style: none;
+    cursor: pointer;
+    padding: 18px 0;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--color-text);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    user-select: none;
+}
+
+/* Remove default marker in all browsers */
+.faq-question::-webkit-details-marker {
+    display: none;
+}
+
+.faq-question::after {
+    content: '+';
+    font-size: 18px;
+    color: var(--color-text-subtle);
+    flex-shrink: 0;
+    margin-left: 16px;
+    transition: transform 0.2s;
+}
+
+details[open] .faq-question::after {
+    content: '×';
+}
+
+.faq-answer {
+    padding: 0 0 20px;
+    color: var(--color-text-muted);
+    font-size: 15px;
+    line-height: 1.75;
+}
+
+.faq-answer p {
+    margin: 0 0 12px;
+}
+
+.faq-answer p:last-child {
+    margin-bottom: 0;
+}
+
+.faq-answer strong {
+    color: var(--color-text);
+}
+
+/* ── Back link ── */
+.faq-back {
+    margin-top: 48px;
+}
+
+.faq-back-link {
+    font-size: 14px;
+    color: var(--color-text-subtle);
+    text-decoration: none;
+    transition: color 0.15s;
+}
+
+.faq-back-link:hover {
+    color: var(--color-accent);
+}

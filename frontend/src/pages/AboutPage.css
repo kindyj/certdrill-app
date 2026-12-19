@@ -1,0 +1,222 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&family=Outfit:wght@300;400;500;600;700&display=swap');
+
+.about-page {
+    min-height: 100vh;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: 'Outfit', sans-serif;
+    text-align: left;
+}
+
+/* ── Hero ─────────────────────────────────────── */
+.about-hero {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 96px 24px 80px;
+    position: relative;
+}
+
+.about-hero-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    color: var(--color-accent);
+    text-transform: uppercase;
+    margin: 0 0 24px;
+}
+
+.about-hero-headline {
+    font-size: clamp(36px, 6vw, 64px);
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    margin: 0 0 24px;
+    color: var(--color-text);
+}
+
+.about-hero-headline em {
+    font-style: normal;
+    color: var(--color-accent);
+}
+
+.about-hero-sub {
+    font-size: 18px;
+    font-weight: 400;
+    color: var(--color-text-muted);
+    max-width: 520px;
+    line-height: 1.65;
+    margin: 0 0 40px;
+}
+
+.about-hero-cta {
+    display: inline-block;
+    text-decoration: none;
+    background: var(--color-accent);
+    color: #fff;
+    font-family: 'Outfit', sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 12px 28px;
+    border-radius: 9px;
+    transition: background 0.15s ease, transform 0.15s ease;
+    letter-spacing: 0.01em;
+}
+
+.about-hero-cta:hover {
+    background: var(--color-accent-hover);
+    transform: translateY(-1px);
+}
+
+/* ── Divider ──────────────────────────────────── */
+.about-divider {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 0 24px;
+    border: none;
+    border-top: 1px solid var(--color-border);
+}
+
+/* ── Steps ────────────────────────────────────── */
+.about-steps-section {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 80px 24px 100px;
+}
+
+.about-steps-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    color: var(--color-accent);
+    text-transform: uppercase;
+    margin: 0 0 12px;
+}
+
+.about-steps-title {
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--color-text);
+    margin: 0 0 56px;
+}
+
+.about-steps-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    position: relative;
+}
+
+/* Vertical connector line */
+.about-steps-list::before {
+    content: '';
+    position: absolute;
+    left: 27px;
+    top: 48px;
+    bottom: 48px;
+    width: 1px;
+    background: linear-gradient(to bottom,
+        var(--color-accent-border),
+        var(--color-accent-bg-2) 60%,
+        transparent);
+}
+
+.about-step {
+    display: flex;
+    gap: 28px;
+    align-items: flex-start;
+    padding: 24px 0;
+    position: relative;
+}
+
+.about-step-number {
+    flex-shrink: 0;
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    background: var(--color-accent-bg);
+    border: 1px solid var(--color-accent-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--color-accent);
+    position: relative;
+    z-index: 1;
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.about-step:hover .about-step-number {
+    background: var(--color-accent-bg-2);
+    border-color: rgba(249, 115, 22, 0.6);
+}
+
+.about-step-body {
+    padding-top: 14px;
+}
+
+.about-step-title {
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--color-text);
+    margin: 0 0 6px;
+}
+
+.about-step-desc {
+    font-size: 15px;
+    font-weight: 400;
+    color: var(--color-text-subtle);
+    line-height: 1.6;
+    margin: 0;
+    max-width: 600px;
+}
+
+/* ── Feature pills ────────────────────────────── */
+.about-features {
+    border-top: 1px solid var(--color-border);
+    padding: 64px 0;
+}
+
+.about-features-inner {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 0 24px;
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.about-feature-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--color-input-bg);
+    border: 1px solid var(--color-border-md);
+    border-radius: 10px;
+    padding: 14px 20px;
+    flex: 1;
+    min-width: 200px;
+}
+
+.about-feature-icon {
+    font-size: 20px;
+    flex-shrink: 0;
+}
+
+.about-feature-text {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--color-text-muted);
+    line-height: 1.4;
+}
+
+.about-feature-text strong {
+    display: block;
+    color: var(--color-text);
+    font-weight: 600;
+    margin-bottom: 2px;
+}
