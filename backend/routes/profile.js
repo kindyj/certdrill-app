@@ -14,7 +14,6 @@ module.exports = (pool) => {
           SELECT
             COUNT(*) as total_answered,
             SUM(CASE WHEN is_correct = true THEN 1 ELSE 0 END) as total_correct,
-            ROUND(AVG(confidence)::numeric, 2) as avg_confidence,
             COUNT(DISTINCT DATE(answered_at)) as study_days
           FROM user_answers
           WHERE user_id = $1
