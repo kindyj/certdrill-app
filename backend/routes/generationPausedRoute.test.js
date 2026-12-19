@@ -90,8 +90,8 @@ const withPause = async (value, fn) => {
     }
 };
 
-// checkQuota writes ai_usage from a res 'finish' listener, so the insert lands
-// after the client has the body. Drain the loop before asserting on it.
+// checkQuota settles its ai_usage row (DELETE or UPDATE) from a res 'finish'
+// listener, after the client has the body. Drain the loop before asserting on it.
 const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
 test('paused: 503, explicit code, handler never runs, quota untouched', async () => {
