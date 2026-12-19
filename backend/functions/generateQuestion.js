@@ -8,6 +8,7 @@ const fetchTopYouTubeVideo = require('./callYoutube');
 const fetchTopYouTubeVideoShort = require('./callYoutubeShort');
 const cosineSimilarity = require('./similarity');
 const { isGenerationPaused, GenerationPausedError } = require('./generationPause');
+const { claimScheduledSlot } = require('./scheduledGenerationCount');
 
 /**
  * Generates a new question for the given topic and inserts it into the database.
@@ -17,6 +18,8 @@ const { isGenerationPaused, GenerationPausedError } = require('./generationPause
  * @returns {object} The inserted questions row
  * @throws {Error('too_similar')} if the generated question is too similar to an existing one
  * @throws {GenerationPausedError} if QUESTION_GENERATION_PAUSED is set
+ * @throws {ScheduledCapReachedError} if `source` is a scheduled job and today's
+ *   SCHEDULED_GENERATION_DAILY_CAP is used up
  */
 async function generateQuestion(pool, topicId, { source = null } = {}) {
     // The choke point for the pause switch (see ./generationPause.js). It sits
@@ -25,6 +28,13 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
     // guard INSIDE the try would log a phantom "cron_deficit ran" row on every
     // paused tick — spend records for spend that never happened.
     if (isGenerationPaused()) throw new GenerationPausedError();
+
+    // The choke point for the scheduled jobs' daily cap (./scheduledGenerationCount.js),
+    // above the try for the same reason: a refused call must not reach the finally.
+    // When it admits a scheduled call it has already written that call's ai_usage
+    // row, so the finally fills in the duration instead of inserting a second row.
+    // Returns null for a call the cap does not cover (a user's request, or no cap set).
+    const claimedUsageId = await claimScheduledSlot(pool, source);
 
     const startTime = Date.now();
     try {
@@ -159,7 +169,12 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
 
     return insertResult.rows[0];
     } finally {
-        if (source) {
+        if (claimedUsageId !== null) {
+            pool.query(
+                'UPDATE ai_usage SET duration_ms = $1 WHERE id = $2',
+                [Date.now() - startTime, claimedUsageId]
+            ).catch(err => console.error('[generateQuestion] ai_usage update failed:', err));
+        } else if (source) {
             pool.query(
                 'INSERT INTO ai_usage (user_id, endpoint, duration_ms) VALUES (NULL, $1, $2)',
                 [source, Date.now() - startTime]
