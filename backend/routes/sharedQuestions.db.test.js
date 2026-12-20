@@ -149,6 +149,22 @@ test('study: a topic with no link and no questions serves nothing', { skip }, ()
     assert.deepEqual(await studied(get, C), []);
 }));
 
+test("study: under a cap the topic's own questions in the subtopic come first, then the lowest ids", { skip }, () => withApp(async ({ get, pool }) => {
+    // B's link to S1 is capped at 2 and S1 so far holds only questions made for A.
+    // A question made for B joins S1 with the highest id of all.
+    await pool.query(
+        "INSERT INTO questions (id, question_text, options, correct_answer, topic_id, subtopic_id) VALUES (900015, 'q15', '[]', 'a15', $1, $2)",
+        [B, S1]
+    );
+    assert.deepEqual(await studied(get, B), [900001, 900011, 900012, 900013, 900014, 900015], 'q15 takes a slot; q1 keeps the other; q2 is out');
+
+    await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id = 900015');
+    assert.deepEqual(await studied(get, B), [900001, 900002, 900011, 900012, 900013, 900014], 'withdrawing it gives the slot back to q2');
+
+    // The uncapped link is unaffected by whose question it is.
+    assert.deepEqual(await studied(get, A), [900001, 900002, 900003, 900004]);
+}));
+
 test('study: withdrawing a capped shared question admits the next one', { skip }, () => withApp(async ({ get, pool }) => {
     await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id = 900001');
     assert.deepEqual(await studied(get, B), [900002, 900003, 900011, 900012, 900013, 900014]);
