@@ -141,12 +141,35 @@ test('study: a topic serves its own untagged questions and the shared ones linke
     assert.deepEqual(await studied(get, A), [900001, 900002, 900003, 900004]);
 }));
 
-test("study: a link's cap serves the lowest live ids, on top of the topic's own questions", { skip }, () => withApp(async ({ get }) => {
+test("study: a link's cap serves the lowest live ids when none of the subtopic's questions are the topic's own", { skip }, () => withApp(async ({ get }) => {
     assert.deepEqual(await studied(get, B), [900001, 900002, 900011, 900012, 900013, 900014]);
 }));
 
 test('study: a topic with no link and no questions serves nothing', { skip }, () => withApp(async ({ get }) => {
     assert.deepEqual(await studied(get, C), []);
+}));
+
+test("study: under a cap the topic's own questions in the subtopic come first, then the lowest ids", { skip }, () => withApp(async ({ get, pool }) => {
+    // B's link to S1 is capped at 2 and S1 so far holds only questions made for A.
+    // A question made for B joins S1, and after it one made for D, whose topic id
+    // is higher than B's.
+    const add = (id, topic) => pool.query(
+        "INSERT INTO questions (id, question_text, options, correct_answer, topic_id, subtopic_id) VALUES ($1, 'later', '[]', 'x', $2, $3)",
+        [id, topic, S1]
+    );
+    await add(900015, B);
+    await add(900016, D);
+    assert.deepEqual(await studied(get, B), [900001, 900011, 900012, 900013, 900014, 900015], 'q15 takes a slot; q1 keeps the other; q2 and q16 are out');
+    // An uncapped link serves all of them, whoever they were made for.
+    assert.deepEqual(await studied(get, A), [900001, 900002, 900003, 900004, 900015, 900016]);
+
+    // More of its own than the cap: the lowest of its own ids are served.
+    await add(900017, B);
+    await add(900018, B);
+    assert.deepEqual(await studied(get, B), [900011, 900012, 900013, 900014, 900015, 900017]);
+
+    await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id IN (900015, 900017, 900018)');
+    assert.deepEqual(await studied(get, B), [900001, 900002, 900011, 900012, 900013, 900014], 'withdrawing them gives the slots back to q1 and q2');
 }));
 
 test('study: withdrawing a capped shared question admits the next one', { skip }, () => withApp(async ({ get, pool }) => {
