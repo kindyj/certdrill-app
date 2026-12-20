@@ -10,10 +10,11 @@ const { databaseTestsSkipped, withRolledBackTransaction } = require('../function
 // The lab guide route is the only one here that calls the model, so the client is
 // replaced before the route is loaded.
 
+const prompts = [];
 class FakeOpenAI {
     constructor() {
         this.responses = {
-            create: async () => ({
+            create: async (request) => (prompts.push(request.input[0].content[0].text), {
                 model: 'fake',
                 usage: {},
                 output: [{ role: 'assistant', content: [{ type: 'output_text', text: 'NEW GUIDE' }] }],
@@ -47,12 +48,12 @@ const S1 = 900001, S2 = 900002;
 const FIXTURE = `
   INSERT INTO domains (id, name) VALUES (900001, 'dbtest domain');
   INSERT INTO groups (id, name, domain_id) VALUES (900001, 'dbtest group', 900001);
-  INSERT INTO topics (id, name, group_id, expected_exam_questions, deleted_at) VALUES
-    (${A}, 'dbtest topic A', 900001, 10, NULL),
-    (${B}, 'dbtest topic B', 900001, 10, NULL),
-    (${C}, 'dbtest topic C', 900001, 10, NULL),
-    (${Z}, 'dbtest topic Z', 900001, 10, NOW()),
-    (${D}, 'dbtest topic D', 900001, 10, NULL);
+  INSERT INTO topics (id, name, group_id, expected_exam_questions, deleted_at, lab_guide_viable) VALUES
+    (${A}, 'dbtest topic A', 900001, 10, NULL,  true),
+    (${B}, 'dbtest topic B', 900001, 10, NULL,  false),
+    (${C}, 'dbtest topic C', 900001, 10, NULL,  true),
+    (${Z}, 'dbtest topic Z', 900001, 10, NOW(), true),
+    (${D}, 'dbtest topic D', 900001, 10, NULL,  true);
   INSERT INTO subtopics (id, name) VALUES (${S1}, 'dbtest shared'), (${S2}, 'dbtest unlinked');
   INSERT INTO topic_subtopics (topic_id, subtopic_id, max_questions) VALUES
     (${A}, ${S1}, NULL), (${B}, ${S1}, 2), (${Z}, ${S1}, NULL), (${D}, ${S1}, NULL);
@@ -69,12 +70,18 @@ const FIXTURE = `
     (900011, 'q11', '[]', 'same',     ${B}, NULL,  NULL,  NULL),
     (900012, 'q12', '[]', 'same',     ${B}, NULL,  NULL,  NULL),
     (900013, 'q13', '[]', 'old path', ${B}, NULL,  NULL,  NULL),
-    (900014, 'q14', '[]', 'old path', ${B}, NULL,  NULL,  NULL);
+    (900014, 'q14', '[]', 'old path', ${B}, NULL,  NULL,  NULL),
+    (900021, 'q21', '[]', 'a21',      ${Z}, NULL,  NULL,  NULL);
   INSERT INTO users (id, azure_oid) VALUES (900001, '${LEARNER}');
+  INSERT INTO goals (id, user_id, start_date, goal_date, topic) VALUES
+    (900001, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${A}),
+    (900002, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${B}),
+    (900003, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${D});
   INSERT INTO user_answers (user_id, question_id, selected_answer, is_correct, confidence, answered_at) VALUES
     (900001, 900001, 'x', false, NULL, NOW() - INTERVAL '3 days'),
     (900001, 900001, 'x', true,  2,    NOW() - INTERVAL '2 days'),
     (900001, 900001, 'x', true,  3,    NOW() - INTERVAL '1 day'),
+    (900001, 900002, 'x', true,  1,    NOW()),
     (900001, 900003, 'x', true,  NULL, NOW() - INTERVAL '1 day'),
     (900001, 900007, 'x', true,  NULL, NOW() - INTERVAL '2 days'),
     (900001, 900009, 'x', true,  NULL, NOW() - INTERVAL '2 days'),
@@ -154,25 +161,25 @@ test('profile: each topic counts the questions it serves, first attempts only', 
 
     assert.deepEqual(Object.keys(byTopic).map(Number).sort(), [A, B, D], 'no card for a soft-deleted linked topic or an unlinked one');
 
-    // A serves q1 (first attempt wrong), q3 and the withdrawn q7 and q9.
-    assert.equal(byTopic[A].questions_answered, '4');
-    assert.equal(byTopic[A].correct, '3');
+    // A serves q1 (first attempt wrong), q2, q3 and the withdrawn q7 and q9.
+    assert.equal(byTopic[A].questions_answered, '5');
+    assert.equal(byTopic[A].correct, '4');
     assert.equal(byTopic[A].shared_answered, '0');
     assert.equal(byTopic[A].question_count, 8, 'q1 q2 q3 q4, plus the withdrawn q5 q7 q8 q9; not q6');
-    assert.equal(byTopic[A].confidence_total, 3, 'the best confidence on q1, once');
+    assert.equal(byTopic[A].confidence_total, 4, 'the best confidence on q1, once, and q2');
 
-    // B serves its own q11 plus q1 through the capped link; q3 is beyond the cap.
+    // B serves its own q11 plus q1 and q2 through the capped link; q3 is beyond the cap.
     // Withdrawn questions are outside the cap: q7 and q9 stay in its history
     // although q9 is the third withdrawn question on a link capped at 2.
-    assert.equal(byTopic[B].questions_answered, '4');
-    assert.equal(byTopic[B].correct, '3');
-    assert.equal(byTopic[B].shared_answered, '3', 'q1, q7 and q9 were generated for topic A');
+    assert.equal(byTopic[B].questions_answered, '5');
+    assert.equal(byTopic[B].correct, '4');
+    assert.equal(byTopic[B].shared_answered, '4', 'q1, q2, q7 and q9 were generated for topic A');
     assert.equal(byTopic[B].question_count, 9);
-    assert.equal(byTopic[B].confidence_total, 5, 'q1 at 3 and q11 at 2');
+    assert.equal(byTopic[B].confidence_total, 6, 'q1 at 3, q2 at 1 and q11 at 2');
 
     // D has no questions of its own: everything it shows arrived through the link.
-    assert.equal(byTopic[D].questions_answered, '4');
-    assert.equal(byTopic[D].shared_answered, '4');
+    assert.equal(byTopic[D].questions_answered, '5');
+    assert.equal(byTopic[D].shared_answered, '5');
     assert.equal(byTopic[D].question_count, 6);
     assert.equal(byTopic[D].last_studied, byTopic[A].last_studied);
 }));
@@ -187,12 +194,12 @@ test('profile history: both series are per topic and per question', { skip }, ()
         answered: t.accuracy.reduce((n, d) => n + d.answered, 0),
         correct: t.accuracy.reduce((n, d) => n + d.correct, 0),
     });
-    assert.deepEqual(totals(byTopic[A]), { answered: 4, correct: 3 });
-    assert.deepEqual(totals(byTopic[B]), { answered: 4, correct: 3 });
+    assert.deepEqual(totals(byTopic[A]), { answered: 5, correct: 4 });
+    assert.deepEqual(totals(byTopic[B]), { answered: 5, correct: 4 });
 
-    // q1 rose from 2 to 3 under both topics; B also has q11 at 2 on the later day.
-    assert.deepEqual(byTopic[A].data.map((d) => d.running_total), [2, 3]);
-    assert.deepEqual(byTopic[B].data.map((d) => d.running_total), [2, 5]);
+    // q1 rose from 2 to 3 under both topics and q2 added 1 today; B also has q11 at 2.
+    assert.deepEqual(byTopic[A].data.map((d) => d.running_total), [2, 3, 4]);
+    assert.deepEqual(byTopic[B].data.map((d) => d.running_total), [2, 5, 6]);
 }));
 
 test('admin: topic counts and the deficit report count live served questions', { skip }, () => withApp(async ({ get }) => {
@@ -288,4 +295,54 @@ test('two subtopics cannot share a name that differs only in capitalisation', { 
     await pool.query('SAVEPOINT before_insert');
     await assert.rejects(() => pool.query("INSERT INTO subtopics (name) VALUES ('DBTEST Shared')"), /subtopics_name_lower_key/);
     await pool.query('ROLLBACK TO SAVEPOINT before_insert');
+}));
+
+test('study: a shared question carries the settings of the topic being studied', { skip }, () => withApp(async ({ get }) => {
+    const viable = async (topic) => (await get(`/api/questions/${topic}`, LEARNER)).body.find((q) => q.id === 900001).lab_guide_viable;
+    assert.deepEqual([await viable(A), await viable(B)], [true, false]);
+}));
+
+test('profile: confidence earned today on a shared question counts under each topic that serves it', { skip }, () => withApp(async ({ get }) => {
+    const { body } = await get('/api/profile/stats', LEARNER);
+    const today = Object.fromEntries(body.goals.map((g) => [g.topic_id, g.today_confidence]));
+    assert.deepEqual([today[A], today[B], today[D]], [1, 1, 1]);
+}));
+
+test('a soft-deleted topic keeps its own untagged questions', { skip }, () => withApp(async ({ pool }) => {
+    const { rows } = await pool.query('SELECT question_id FROM topic_questions WHERE topic_id = $1', [Z]);
+    assert.deepEqual(rows, [{ question_id: 900021 }]);
+}));
+
+test('lab guide: written from the stored answer, whatever answer the request carries', { skip }, () => withApp(async ({ post }) => {
+    prompts.length = 0;
+    const res = await post('/api/labguides/chatgpt', LEARNER, { topicId: B, questionId: 900011, topicAnswer: 'SOMETHING ELSE' });
+    assert.equal(res.status, 200);
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].includes('same'));
+    assert.ok(!prompts[0].includes('SOMETHING ELSE'));
+}));
+
+test("lab guide: a question's own topic can ask for it even when no link serves it there", { skip }, () => withApp(async ({ post }) => {
+    const res = await post('/api/labguides/chatgpt', LEARNER, { topicId: A, questionId: 900006, topicAnswer: 'a6' });
+    assert.deepEqual([res.status, res.body.data], [200, 'NEW GUIDE']);
+}));
+
+test('lab guide: a withdrawn question is not found', { skip }, () => withApp(async ({ post }) => {
+    const res = await post('/api/labguides/chatgpt', LEARNER, { topicId: A, questionId: 900007, topicAnswer: 'a7' });
+    assert.equal(res.status, 404);
+}));
+
+for (const questionId of [1.5, 0, -1, 2 ** 31, 1e20]) {
+    test(`lab guide: question id ${questionId} is refused`, { skip }, () => withApp(async ({ post }) => {
+        const res = await post('/api/labguides/chatgpt', LEARNER, { topicId: B, questionId, topicAnswer: 'same' });
+        assert.equal(res.status, 400);
+    }));
+}
+
+test('merging two topics that link the same subtopic leaves the target one link', { skip }, () => withApp(async ({ post, pool }) => {
+    const res = await post('/api/admin/topics/merge', ADMIN, { sourceId: B, targetId: A, resolvedFields: { vendor: 'dbtest' } });
+    assert.equal(res.status, 200);
+
+    const { rows } = await pool.query('SELECT topic_id, max_questions FROM topic_subtopics WHERE subtopic_id = $1 AND topic_id IN ($2, $3)', [S1, A, B]);
+    assert.deepEqual(rows, [{ topic_id: A, max_questions: null }]);
 }));

@@ -9,6 +9,9 @@ const { markPaidCallStarted } = require('../middleware/paidCall');
  * @param {object} pool - The database connection pool.
  */
 
+// The largest value the questions.id column (a 32-bit integer) can hold.
+const MAX_QUESTION_ID = 2147483647;
+
 // Function
 function newLabGuide(app, pool) {
     app.post('/api/labguides/chatgpt', async (req, res) => {
@@ -20,8 +23,8 @@ function newLabGuide(app, pool) {
         if (topicAnswer.length > 1000) {
             return res.status(400).json({ error: 'Input too long.' });
         }
-        if (questionId !== undefined && !Number.isInteger(questionId)) {
-            return res.status(400).json({ error: 'questionId must be an integer.' });
+        if (questionId !== undefined && !(Number.isInteger(questionId) && questionId > 0 && questionId <= MAX_QUESTION_ID)) {
+            return res.status(400).json({ error: 'questionId must be a question id.' });
         }
 
         try {
@@ -33,6 +36,7 @@ function newLabGuide(app, pool) {
             const result = await pool.query(questionId !== undefined
                 ? `SELECT
                   q.id,
+                  q.correct_answer,
                   q.question_text,
                   q.explanation,
                   q.lab_guide,
@@ -71,6 +75,9 @@ function newLabGuide(app, pool) {
             }
 
             const row = result.rows[0];
+            // The guide is written from the stored answer. The older request found
+            // its question by that answer, so there the two are the same.
+            const correctAnswer = questionId !== undefined ? row.correct_answer : topicAnswer;
 
             if (row.lab_guide) {
                 return res.json({ message: 'Lab guide already exists', data: row.lab_guide });
@@ -84,7 +91,7 @@ function newLabGuide(app, pool) {
                 .replace(/\{\{domainName\}\}/g,    row.domain_name)
                 .replace(/\{\{topicName\}\}/g,     row.topic_name)
                 .replace(/\{\{questionText\}\}/g,  row.question_text)
-                .replace(/\{\{correctAnswer\}\}/g, topicAnswer)
+                .replace(/\{\{correctAnswer\}\}/g, correctAnswer)
                 .replace(/\{\{explanation\}\}/g,   row.explanation || '');
 
             // Call OpenAI API

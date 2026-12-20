@@ -22,9 +22,13 @@ function databaseTestsSkipped() {
         if (process.env.REQUIRE_DATABASE_TESTS) throw new Error('REQUIRE_DATABASE_TESTS is set but TEST_DATABASE_URL is not');
         return 'TEST_DATABASE_URL is not set';
     }
-    const host = new URL(url).hostname;
-    if (!LOCAL_HOSTS.includes(host)) {
-        throw new Error(`TEST_DATABASE_URL must point at this machine, not "${host}"`);
+    const parsed = new URL(url);
+    if (!LOCAL_HOSTS.includes(parsed.hostname)) {
+        throw new Error(`TEST_DATABASE_URL must point at this machine, not "${parsed.hostname}"`);
+    }
+    // The driver lets parameters after "?" replace parts of the address, the host included.
+    if (parsed.search) {
+        throw new Error('TEST_DATABASE_URL must not carry parameters after "?"');
     }
     return false;
 }
