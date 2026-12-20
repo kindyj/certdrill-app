@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const adminOnly = require('../middleware/adminOnly');
-const { TOPIC_DEFICIT_SQL } = require('../functions/topicTarget');
+const { TOPIC_DEFICIT_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL, TOPIC_LIVE_QUESTION_COUNT_SQL } = require('../functions/topicTarget');
 
 module.exports = (pool) => {
     const router = express.Router();
@@ -116,12 +116,12 @@ module.exports = (pool) => {
                   g.name AS group_name,
                   t.name AS topic_name,
                   t.expected_exam_questions,
-                  COUNT(q.id)::int AS current_questions,
+                  ${TOPIC_LIVE_QUESTION_COUNT_SQL} AS current_questions,
                   ${TOPIC_DEFICIT_SQL} AS deficit
                 FROM topics t
                 JOIN groups g ON g.id = t.group_id
                 JOIN domains d ON d.id = g.domain_id
-                LEFT JOIN questions q ON q.topic_id = t.id AND q.deleted_at IS NULL
+                ${TOPIC_LIVE_QUESTIONS_JOIN_SQL}
                 WHERE t.deleted_at IS NULL
                 GROUP BY t.id, t.name, t.expected_exam_questions, g.name, d.name
                 HAVING ${TOPIC_DEFICIT_SQL} > 0

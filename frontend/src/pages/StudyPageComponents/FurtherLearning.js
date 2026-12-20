@@ -92,7 +92,7 @@ function FurtherLearning({ Question, selectedTopic }) {
     authFetch(`${process.env.REACT_APP_API_URL}/api/labguides/chatgpt`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topicId: selectedTopic, topicAnswer: Question.correct_answer }),
+      body: JSON.stringify({ topicId: selectedTopic, topicAnswer: Question.correct_answer, questionId: Question.id }),
       signal: controller.signal,
     })
       .then((res) => { clearTimeout(timeoutId); return res.json(); })

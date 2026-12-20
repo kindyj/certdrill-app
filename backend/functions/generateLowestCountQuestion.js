@@ -1,7 +1,7 @@
 const generateQuestion = require('./generateQuestion');
 const { isGenerationPaused } = require('./generationPause');
 const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('./scheduledGenerationCount');
-const { TOPIC_TARGET_SQL } = require('./topicTarget');
+const { TOPIC_TARGET_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL, TOPIC_LIVE_QUESTION_COUNT_SQL } = require('./topicTarget');
 
 let isRunning = false;
 
@@ -31,12 +31,12 @@ async function generateLowestCountQuestion(pool) {
         // Top 5 topics with the fewest questions, excluding completed topics.
         // Target semantics (including what 0 means) live in ./topicTarget.
         const { rows } = await pool.query(`
-            SELECT t.id, t.name, COUNT(q.id)::int AS question_count
+            SELECT t.id, t.name, ${TOPIC_LIVE_QUESTION_COUNT_SQL} AS question_count
             FROM topics t
-            LEFT JOIN questions q ON q.topic_id = t.id AND q.deleted_at IS NULL
+            ${TOPIC_LIVE_QUESTIONS_JOIN_SQL}
             WHERE t.deleted_at IS NULL
             GROUP BY t.id, t.name, t.expected_exam_questions
-            HAVING COUNT(q.id)::int < ${TOPIC_TARGET_SQL}
+            HAVING ${TOPIC_LIVE_QUESTION_COUNT_SQL} < ${TOPIC_TARGET_SQL}
             ORDER BY question_count ASC
             LIMIT 5
         `);

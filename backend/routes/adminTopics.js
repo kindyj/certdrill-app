@@ -3,6 +3,7 @@ const adminOnly = require('../middleware/adminOnly');
 const getEmbeddings = require('../functions/getEmbeddingsFromOpenAI');
 const { validateTopicFields } = require('../functions/validateTopicFields');
 const { adminWriteLimiter } = require('../middleware/aiLimiters');
+const { TOPIC_LIVE_QUESTIONS_JOIN_SQL, TOPIC_LIVE_QUESTION_COUNT_SQL } = require('../functions/topicTarget');
 
 module.exports = (pool) => {
   const router = express.Router();
@@ -12,11 +13,11 @@ module.exports = (pool) => {
     try {
       const { rows } = await pool.query(`
         SELECT t.*, g.name AS group_name, d.name AS domain_name,
-               COUNT(q.id)::int AS question_count
+               ${TOPIC_LIVE_QUESTION_COUNT_SQL} AS question_count
         FROM topics t
         JOIN groups g ON g.id = t.group_id
         JOIN domains d ON d.id = g.domain_id
-        LEFT JOIN questions q ON q.topic_id = t.id AND q.deleted_at IS NULL
+        ${TOPIC_LIVE_QUESTIONS_JOIN_SQL}
         WHERE t.deleted_at IS NULL
         GROUP BY t.id, g.name, d.name
         ORDER BY d.name, g.name, t.name
