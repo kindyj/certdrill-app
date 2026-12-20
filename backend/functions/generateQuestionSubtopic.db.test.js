@@ -8,6 +8,7 @@ const { databaseTestsSkipped, withRolledBackTransaction } = require('./testDatab
 // at require time; every test asserts on what the fake model was asked.
 
 const prompts = [];
+const logged = [];
 let modelScript = [];
 let vectors = {};
 
@@ -54,8 +55,9 @@ const at = (degrees) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees 
 const sqlVector = (degrees) => `ARRAY[${at(degrees).join(',')}]::double precision[]`;
 
 // Topic A links S1 (two live questions, one withdrawn), S2 (one live question,
-// made under topic B) and S3 (one live question, link capped at 1). Topic B links
-// S2. Topic C links nothing and has one question of its own.
+// made under topic B) and S3 (one live question, link capped at 1), and has one
+// untagged question of its own. Topic B links S2. Topic C links nothing and has
+// one question of its own.
 const A = 900001, B = 900002, C = 900003;
 const S1 = 900001, S2 = 900002, S3 = 900003;
 
@@ -74,7 +76,9 @@ const FIXTURE = `
     (900003, 's1 withdrawn', '[]', 's1 answer old', ${A}, ${S1}, NOW(), ${sqlVector(90)}),
     (900004, 's2 from B',    '[]', 'shared answer', ${B}, ${S2}, NULL,  ${sqlVector(0)}),
     (900005, 's3 only',      '[]', 's3 answer',     ${A}, ${S3}, NULL,  ${sqlVector(90)}),
-    (900006, 'c own',        '[]', 'c answer',      ${C}, NULL,  NULL,  ${sqlVector(0)});
+    (900006, 'c own',        '[]', 'c answer',      ${C}, NULL,  NULL,  ${sqlVector(0)}),
+    (900007, 'a own',        '[]', 'a own answer',  ${A}, NULL,  NULL,  ${sqlVector(0)}),
+    (900008, 'a own, gone',  '[]', 'a old answer',  ${A}, NULL,  NOW(), ${sqlVector(0)});
 `;
 
 const candidate = (question_text, correct_answer) => ({
@@ -97,7 +101,7 @@ beforeEach(() => {
     vectors = {
         'a repeat': at(10), 'something new': at(80),
         'shared answer': at(0), 'c answer': at(0), 'new answer': at(0),
-        's1 answer one': at(90), 's1 answer two': at(90), 's3 answer': at(90),
+        's1 answer one': at(90), 's1 answer two': at(90), 's3 answer': at(90), 'a own answer': at(90),
     };
 });
 
@@ -106,7 +110,8 @@ async function withFixture(fn) {
     delete process.env[PAUSE_ENV];
     delete process.env[CAP_ENV];
     const log = console.log;
-    console.log = () => {};
+    logged.length = 0;
+    console.log = (line) => { logged.push(line); };
     try {
         await withRolledBackTransaction(async (pool) => {
             await pool.query(FIXTURE);
@@ -126,16 +131,29 @@ test('the question is generated for the linked subtopic with the fewest live que
 
     assert.equal(row.subtopic_id, S2);
     assert.equal(row.topic_id, A);
-    assert.match(prompts[0], /dbtest emptier\. What the emptier one covers\./);
+    assert.match(prompts[0], /this part of the topic: dbtest emptier\. What the emptier one covers\. Other certifications/);
     assert.doesNotMatch(prompts[0], /dbtest fuller|dbtest capped/);
 }));
 
-test('the model is shown the questions of that subtopic, whichever topic made them, and no others', { skip }, () => withFixture(async (pool) => {
+test("the model is shown that subtopic's questions, whichever topic made them, and the topic's own untagged ones, and no others", { skip }, () => withFixture(async (pool) => {
     modelScript = [candidate('something new', 'new answer')];
     await generateQuestion(pool, A);
 
     assert.match(prompts[0], /- Question: s2 from B\n {2}Correct answer: shared answer/);
-    assert.doesNotMatch(prompts[0], /s1 first|s3 only|c own/);
+    assert.match(prompts[0], /- Question: a own\n {2}Correct answer: a own answer/);
+    assert.doesNotMatch(prompts[0], /s1 first|s3 only|c own|a own, gone/);
+}));
+
+test("a candidate that repeats the topic's own untagged question is rejected", { skip }, () => withFixture(async (pool) => {
+    modelScript = [candidate('a repeat', 'a own answer')];
+    await assert.rejects(() => generateQuestion(pool, A), /too_similar/);
+}));
+
+test('equally empty subtopics: the one with the lower id is chosen', { skip }, () => withFixture(async (pool) => {
+    await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id = 900001');
+    modelScript = [candidate('something new', 'new answer')];
+    const row = await generateQuestion(pool, A);
+    assert.equal(row.subtopic_id, S1, 'S1 and S2 each have one live question');
 }));
 
 test('a candidate that repeats a question another topic made in the same subtopic is rejected', { skip }, () => withFixture(async (pool) => {
@@ -144,6 +162,9 @@ test('a candidate that repeats a question another topic made in the same subtopi
 
     const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM questions WHERE subtopic_id = $1', [S2]);
     assert.equal(rows[0].n, 1);
+
+    const record = logged.map((line) => { try { return JSON.parse(line); } catch { return null; } }).find((l) => l && l.type === 'duplicate_check');
+    assert.deepEqual([record.topic_id, record.subtopic_id, record.rejected], [A, S2, true]);
 }));
 
 test('withdrawn questions do not count: a subtopic whose live questions are fewer is chosen', { skip }, () => withFixture(async (pool) => {

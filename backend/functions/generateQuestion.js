@@ -20,13 +20,13 @@ const SCHEDULED_ATTEMPTS = 2;
 /**
  * Generates a new question for the given topic and inserts it into the database.
  * Always uses gpt-5-mini with web search + reasoning for grounded, high-quality questions.
+ * A topic with linked subtopics gets its question for the emptiest of them
+ * (./subtopicForGeneration.js): the question carries that subtopic, so every topic
+ * linked to it serves it, and it is checked against the subtopic's questions,
+ * whichever topic they were generated for, as well as the topic's own untagged ones.
  * @param {object} pool - pg Pool
  * @param {number|string} topicId - topics.id
  * @returns {object} The inserted questions row
- * A topic with linked subtopics gets its question for the emptiest of them
- * (./subtopicForGeneration.js): the question carries that subtopic, so every topic
- * linked to it serves it, and it is checked against the subtopic's questions
- * whichever topic they were generated for.
  * @throws {Error('too_similar')} if every attempt repeated a question the topic (or subtopic) already has
  *   (./duplicateCheck.js): two attempts for a scheduled job, one for a user's request
  * @throws {GenerationPausedError} if QUESTION_GENERATION_PAUSED is set
@@ -63,13 +63,14 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
     if (subtopic) console.log(`Generating for subtopic: ${subtopic.name} (id: ${subtopic.id})`);
 
     // Fetch existing questions + embeddings for dedup: the subtopic's, whichever
-    // topic generated them, or else the topic's. Exclude soft-deleted (issue #61)
-    // so a regenerated replacement isn't rejected as a duplicate of the bad
-    // question it's meant to replace.
+    // topic generated them, together with the topic's own untagged ones; or, with
+    // no subtopic, the topic's. Exclude soft-deleted (issue #61) so a regenerated
+    // replacement isn't rejected as a duplicate of the bad question it's meant to
+    // replace.
     const existingResult = subtopic
         ? await pool.query(
-            'SELECT id, question_text, correct_answer, embedding FROM questions WHERE subtopic_id = $1 AND deleted_at IS NULL',
-            [subtopic.id]
+            'SELECT id, question_text, correct_answer, embedding FROM questions WHERE (subtopic_id = $1 OR (topic_id = $2 AND subtopic_id IS NULL)) AND deleted_at IS NULL',
+            [subtopic.id, topicId]
         )
         : await pool.query(
             'SELECT id, question_text, correct_answer, embedding FROM questions WHERE topic_id = $1 AND deleted_at IS NULL',

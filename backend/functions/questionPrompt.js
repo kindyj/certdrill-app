@@ -1,14 +1,29 @@
 // questionPrompt.js — fills the question-generation prompt template.
 
+// Fills every {{name}} in `template` that `values` has, in one pass: text that is
+// put in is never searched again, so a "{{...}}" or a "$&" inside a stored
+// question or a subtopic's name stays as written.
+const fill = (template, values) => template.replace(
+    /\{\{(\w+)\}\}/g,
+    (placeholder, name) => (Object.hasOwn(values, name) ? values[name] : placeholder)
+);
+
+// "Name" and "Description" each as one sentence, whatever punctuation they came with.
+const sentence = (text) => {
+    const trimmed = String(text || '').trim().replace(/[.\s]+$/, '');
+    return trimmed ? `${trimmed}.` : '';
+};
+
 /**
  * @param {string} template - prompts/NewQuestionPromptV2.txt
  * @param {string} topicName
  * @param {Array<{question_text, correct_answer}>} questionsToAvoid - the existing
- *   questions of the topic (or of the subtopic, when there is one), plus any
- *   candidate already rejected in this call
+ *   questions the candidate must not repeat, plus any candidate already rejected
+ *   in this call
  * @param {{name: string, description: string}|null} [subtopic] - the subtopic the
- *   question is for, with `focusTemplate` (prompts/NewQuestionSubtopicFocus.txt)
- * @param {string} [focusTemplate]
+ *   question is for
+ * @param {string} [focusTemplate] - prompts/NewQuestionSubtopicFocus.txt, needed
+ *   with `subtopic`
  * @returns {string}
  */
 function buildQuestionPrompt(template, topicName, questionsToAvoid, subtopic = null, focusTemplate = '') {
@@ -18,20 +33,17 @@ function buildQuestionPrompt(template, topicName, questionsToAvoid, subtopic = n
             .map((q) => `- Question: ${q.question_text}\n  Correct answer: ${q.correct_answer}`)
             .join('\n');
 
-    // Function replacers, so every occurrence is filled and a "$&" or "$1" inside a
-    // stored question is inserted as written instead of being read as a pattern.
     // Without a subtopic the placeholder leaves nothing behind, so the prompt reads
     // exactly as it did before subtopics existed.
     const subtopicFocus = subtopic
-        ? focusTemplate
-            .replaceAll('{{subtopicName}}', () => subtopic.name)
-            .replaceAll('{{subtopicDescription}}', () => (subtopic.description ? ` ${subtopic.description}` : ''))
+        ? fill(focusTemplate.trimEnd(), {
+            topicName,
+            subtopicName: sentence(subtopic.name),
+            subtopicDescription: subtopic.description && sentence(subtopic.description) ? ` ${sentence(subtopic.description)}` : '',
+        })
         : '';
 
-    return template
-        .replaceAll('{{subtopicFocus}}', () => subtopicFocus)
-        .replaceAll('{{topicName}}', () => topicName)
-        .replaceAll('{{existingQuestionsText}}', () => existingQuestionsText);
+    return fill(template, { topicName, existingQuestionsText, subtopicFocus });
 }
 
 module.exports = { buildQuestionPrompt };
