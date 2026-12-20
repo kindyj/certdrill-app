@@ -13,20 +13,33 @@
 //   - It returns soft-deleted questions too, with their `deleted_at`, because
 //     readers disagree on purpose: the study loop and the bank counts exclude
 //     them, the profile history keeps them.
+//   - A link belonging to a soft-deleted topic serves nothing. (A soft-deleted
+//     topic still appears with its own untagged questions, as it always has.)
 //   - `topic_subtopics.max_questions` caps how many LIVE questions one link
 //     serves, lowest question id first. NULL means no cap. Soft-deleted
 //     questions are never counted against the cap and are always returned.
-//   - A tagged question whose subtopic no topic is linked to is served nowhere.
+//   - A tagged question whose subtopic no live topic is linked to is served
+//     nowhere.
 //
 // With no question tagged, the view returns exactly (topic_id, id) of every
 // question, so every reader behaves as it did.
+//
+// A subtopic that still has questions cannot be deleted: their tags would
+// vanish and each would silently fall back to its own topic.
 exports.up = (pgm) => {
+  // The column and its foreign keys need brief exclusive locks on `questions` and
+  // `topics`. Give up rather than queue behind a long query with traffic waiting.
+  pgm.sql("SET LOCAL lock_timeout = '5s'");
+
   pgm.createTable('subtopics', {
     id:          'id',
-    name:        { type: 'varchar', notNull: true, unique: true },
+    name:        { type: 'varchar', notNull: true },
     description: { type: 'text', notNull: true, default: '' },
     created_at:  { type: 'timestamptz', notNull: true, default: pgm.func('NOW()') },
   });
+
+  // One subtopic per name, whatever its capitalisation.
+  pgm.sql('CREATE UNIQUE INDEX subtopics_name_lower_key ON subtopics (lower(name))');
 
   pgm.createTable('topic_subtopics', {
     topic_id:      { type: 'integer', notNull: true, references: 'topics(id)', onDelete: 'CASCADE' },
@@ -38,7 +51,7 @@ exports.up = (pgm) => {
   pgm.createIndex('topic_subtopics', 'subtopic_id');
 
   pgm.addColumn('questions', {
-    subtopic_id: { type: 'integer', references: 'subtopics(id)', onDelete: 'SET NULL' },
+    subtopic_id: { type: 'integer', references: 'subtopics(id)', onDelete: 'RESTRICT' },
   });
   pgm.createIndex('questions', 'subtopic_id');
 
@@ -64,6 +77,7 @@ exports.up = (pgm) => {
              ) AS position
       FROM questions q
       JOIN topic_subtopics ts ON ts.subtopic_id = q.subtopic_id
+      JOIN topics t ON t.id = ts.topic_id AND t.deleted_at IS NULL
     ) linked
     WHERE linked.deleted_at IS NOT NULL
        OR linked.max_questions IS NULL

@@ -59,6 +59,25 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # A throwaway PostgreSQL for the tests whose subject is SQL (*.db.test.js).
+    # It lives and dies with this job and never holds real data.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: certdrill_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://postgres@localhost:5432/certdrill_test
+      # Without this a missing database would skip those tests and pass.
+      REQUIRE_DATABASE_TESTS: '1'
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js
@@ -73,6 +92,13 @@ jobs:
       # BLOCKING: backlog cleared 2026-07-11 (npm run lint uses --max-warnings=0).
       - name: ESLint
         run: npm run lint
+
+      # Every migration, applied to the empty test database, so the database
+      # tests run against the schema this branch ships.
+      - name: Apply migrations to the test database
+        run: npx node-pg-migrate up
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
 
       # BLOCKING: built-in runner, zero install. Ships green in this change.
       - name: Unit tests
