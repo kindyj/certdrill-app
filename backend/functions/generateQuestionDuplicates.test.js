@@ -83,6 +83,8 @@ const createPool = (existing = [EXISTING]) => {
         inserted: [],
         usage: [],
         async query(text, params) {
+            // The topic here has no linked subtopic; ./generateQuestionSubtopic.db.test.js covers one that has.
+            if (/FROM topic_subtopics/.test(text)) return { rows: [] };
             if (/FROM topics/.test(text)) return { rows: [{ id: 1, name: 'Topic One' }] };
             if (/FROM questions/.test(text)) return { rows: existing };
             if (/INSERT INTO questions/.test(text)) {
@@ -386,4 +388,39 @@ test('replacement patterns inside stored text are inserted as written', () => {
     assert.match(prompt, /Generate one new multiple-choice question for topic Cost \$& Billing\./);
     assert.ok(prompt.includes('- Question: What does $1 mean in $& and $$?'));
     assert.ok(prompt.includes("Correct answer: $` and $'"));
+});
+
+// ---------------------------------------------------------------------------
+// The prompt, with and without a subtopic
+// ---------------------------------------------------------------------------
+
+const PROMPT_FILE = path.join(__dirname, '..', 'prompts', 'NewQuestionPromptV2.txt');
+const FOCUS_FILE = path.join(__dirname, '..', 'prompts', 'NewQuestionSubtopicFocus.txt');
+
+test('without a subtopic the prompt is the template with its placeholder gone and nothing in its place', () => {
+    const template = fs.readFileSync(PROMPT_FILE, 'utf8');
+    const expected = template
+        .split('{{subtopicFocus}}').join('')
+        .split('{{topicName}}').join('Topic One')
+        .split('{{existingQuestionsText}}').join('(none yet)');
+    assert.equal(buildQuestionPrompt(template, 'Topic One', []), expected);
+});
+
+test('with a subtopic the focus sentence follows the first one on the same line and every placeholder is filled', () => {
+    const template = fs.readFileSync(PROMPT_FILE, 'utf8');
+    const focus = fs.readFileSync(FOCUS_FILE, 'utf8');
+    const prompt = buildQuestionPrompt(template, 'Topic One', [], { name: 'Hashing.', description: 'One-way functions' }, focus);
+    const [firstLine] = prompt.split(/\r?\n/);
+
+    assert.match(firstLine, /^Generate one new multiple-choice question for topic Topic One\. The question must be about this part of the topic: Hashing\. One-way functions\. Other certifications .* specific to Topic One alone\.$/);
+    assert.doesNotMatch(prompt, /\{\{\w+\}\}/);
+    // The same template with a trailing line break must not push the next line down.
+    assert.equal(buildQuestionPrompt(template, 'Topic One', [], { name: 'Hashing.', description: 'One-way functions' }, `${focus}\n`), prompt);
+});
+
+test("a placeholder or a replacement pattern inside a subtopic's name is inserted as written", () => {
+    const template = fs.readFileSync(PROMPT_FILE, 'utf8');
+    const focus = fs.readFileSync(FOCUS_FILE, 'utf8');
+    const prompt = buildQuestionPrompt(template, 'Topic One', [], { name: '{{topicName}} and $& and {{existingQuestionsText}}', description: '' }, focus);
+    assert.ok(prompt.includes('this part of the topic: {{topicName}} and $& and {{existingQuestionsText}}. Other certifications'));
 });
