@@ -1,4 +1,4 @@
-Generate one new multiple-choice question for topic {{topicName}}.
+Generate one new multiple-choice question for topic {{topicName}}.{{subtopicFocus}}
 
 Your answer must follow these rules:
 1. Return only valid JSON—do not include any code fences, triple backticks, or any text outside the JSON.

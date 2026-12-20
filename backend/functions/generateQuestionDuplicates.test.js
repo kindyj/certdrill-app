@@ -83,6 +83,8 @@ const createPool = (existing = [EXISTING]) => {
         inserted: [],
         usage: [],
         async query(text, params) {
+            // The topic here has no linked subtopic; ./generateQuestionSubtopic.db.test.js covers one that has.
+            if (/FROM topic_subtopics/.test(text)) return { rows: [] };
             if (/FROM topics/.test(text)) return { rows: [{ id: 1, name: 'Topic One' }] };
             if (/FROM questions/.test(text)) return { rows: existing };
             if (/INSERT INTO questions/.test(text)) {

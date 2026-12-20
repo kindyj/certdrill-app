@@ -8,6 +8,7 @@ const fetchTopYouTubeVideo = require('./callYoutube');
 const fetchTopYouTubeVideoShort = require('./callYoutubeShort');
 const { findDuplicate } = require('./duplicateCheck');
 const { buildQuestionPrompt } = require('./questionPrompt');
+const { pickSubtopicForGeneration } = require('./subtopicForGeneration');
 const { isGenerationPaused, GenerationPausedError } = require('./generationPause');
 const { claimScheduledSlot } = require('./scheduledGenerationCount');
 
@@ -22,7 +23,11 @@ const SCHEDULED_ATTEMPTS = 2;
  * @param {object} pool - pg Pool
  * @param {number|string} topicId - topics.id
  * @returns {object} The inserted questions row
- * @throws {Error('too_similar')} if every attempt repeated a question the topic already has
+ * A topic with linked subtopics gets its question for the emptiest of them
+ * (./subtopicForGeneration.js): the question carries that subtopic, so every topic
+ * linked to it serves it, and it is checked against the subtopic's questions
+ * whichever topic they were generated for.
+ * @throws {Error('too_similar')} if every attempt repeated a question the topic (or subtopic) already has
  *   (./duplicateCheck.js): two attempts for a scheduled job, one for a user's request
  * @throws {GenerationPausedError} if QUESTION_GENERATION_PAUSED is set
  * @throws {ScheduledCapReachedError} if `source` is a scheduled job and today's
@@ -54,17 +59,29 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
     topicName = topicResult.rows[0].name;
     console.log(`Generating question for topic: ${topicName} (id: ${topicId})`);
 
-    // Fetch existing questions + embeddings for dedup. Exclude soft-deleted
-    // (issue #61) so a regenerated replacement isn't rejected as a duplicate of
-    // the bad question it's meant to replace.
-    const existingResult = await pool.query(
-        'SELECT id, question_text, correct_answer, embedding FROM questions WHERE topic_id = $1 AND deleted_at IS NULL',
-        [topicId]
-    );
+    const subtopic = await pickSubtopicForGeneration(pool, topicId);
+    if (subtopic) console.log(`Generating for subtopic: ${subtopic.name} (id: ${subtopic.id})`);
+
+    // Fetch existing questions + embeddings for dedup: the subtopic's, whichever
+    // topic generated them, or else the topic's. Exclude soft-deleted (issue #61)
+    // so a regenerated replacement isn't rejected as a duplicate of the bad
+    // question it's meant to replace.
+    const existingResult = subtopic
+        ? await pool.query(
+            'SELECT id, question_text, correct_answer, embedding FROM questions WHERE subtopic_id = $1 AND deleted_at IS NULL',
+            [subtopic.id]
+        )
+        : await pool.query(
+            'SELECT id, question_text, correct_answer, embedding FROM questions WHERE topic_id = $1 AND deleted_at IS NULL',
+            [topicId]
+        );
     const existingQuestions = existingResult.rows;
 
     const promptTemplate = fs.readFileSync(
         path.join(__dirname, '..', 'prompts', 'NewQuestionPromptV2.txt'), 'utf8'
+    );
+    const subtopicFocusTemplate = fs.readFileSync(
+        path.join(__dirname, '..', 'prompts', 'NewQuestionSubtopicFocus.txt'), 'utf8'
     );
 
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -87,7 +104,7 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
     const maxAttempts = source ? SCHEDULED_ATTEMPTS : 1;
     for (let attempt = 1; attempt <= maxAttempts && !parsedResponse; attempt++) {
         const attemptStart = Date.now();
-        const newQuestionPrompt = buildQuestionPrompt(promptTemplate, topicName, questionsToAvoid);
+        const newQuestionPrompt = buildQuestionPrompt(promptTemplate, topicName, questionsToAvoid, subtopic, subtopicFocusTemplate);
 
         const requestBody = {
             model: 'gpt-5-mini',
@@ -138,6 +155,7 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
                 type: 'duplicate_check',
                 timestamp: new Date().toISOString(),
                 topic_id: Number(topicId),
+                subtopic_id: subtopic ? subtopic.id : null,
                 attempt,
                 rejected: duplicateOf !== null,
                 question_text: candidate.question_text,
@@ -177,7 +195,7 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
 
     // Insert into database
     const insertResult = await pool.query(
-        'INSERT INTO questions (question_text, options, correct_answer, explanation, topic_id, embedding, importance, difficulty, incorrect_explanations, youtube_keywords, youtube_link, short_youtube_video, example, docs_url, key_terms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *',
+        'INSERT INTO questions (question_text, options, correct_answer, explanation, topic_id, embedding, importance, difficulty, incorrect_explanations, youtube_keywords, youtube_link, short_youtube_video, example, docs_url, key_terms, subtopic_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING *',
         [
             parsedResponse.question_text,
             parsedResponse.options,
@@ -194,6 +212,7 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
             parsedResponse.example,
             parsedResponse.docs_url || null,
             parsedResponse.key_terms,
+            subtopic ? subtopic.id : null,
         ]
     );
 
