@@ -14,6 +14,8 @@ const fakePool = () => ({
     query: async (text) => {
         if (/INSERT INTO users/i.test(text)) return { rows: [{ id: 42 }] };
         if (/FROM user_roles/i.test(text)) return { rows: [{ role: 'admin' }] };
+        // isSubscribed's SELECT EXISTS always returns one row.
+        if (/FROM stripe_subscriptions/i.test(text)) return { rows: [{ subscribed: false }] };
         return { rows: [] };
     },
 });
