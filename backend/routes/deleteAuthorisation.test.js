@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { EventEmitter } = require('node:events');
 
 // Who may delete a question (routes/deleteQuestion.js) and who may delete
 // someone else's comment (routes/questionComments.js): a caller whose oid holds
@@ -44,7 +45,10 @@ function fakePool({ adminOids = [ADMIN_OID], roleLookupFails = false } = {}) {
     query: run,
     connect: async () => {
       state.connects += 1;
-      return { query: run, release: () => {} };
+      const client = new EventEmitter(); // a pg client is an EventEmitter
+      client.query = run;
+      client.release = () => {};
+      return client;
     },
   };
 }

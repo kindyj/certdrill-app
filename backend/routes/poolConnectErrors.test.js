@@ -147,7 +147,7 @@ test('DELETE /questions/:id handles an error event on its client and removes the
     if (/DELETE FROM questions/.test(text)) return { rows: [{ id: 7 }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
-  const res = await withAdminOids(() => deleteQuestion({ connect: async () => client }));
+  const res = await deleteQuestion({ connect: async () => client });
   assert.equal(sawListener, 1);
   assert.equal(res.status, 200);
   assert.equal(client.listenerCount('error'), 0);
