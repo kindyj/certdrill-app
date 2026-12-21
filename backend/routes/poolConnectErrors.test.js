@@ -23,7 +23,7 @@ const makeAdminTopicsMergeRouter = require('./adminTopicsMerge');
 
 const ADMIN_OID = 'admin-oid-under-test';
 
-// deleteQuestion.js checks the caller against ADMIN_OIDS at request time.
+// Kept from when deleteQuestion.js read ADMIN_OIDS itself; the gate is stubbed above.
 async function withAdminOids(fn) {
   const before = process.env.ADMIN_OIDS;
   process.env.ADMIN_OIDS = ADMIN_OID;

@@ -1,6 +1,7 @@
 const express = require('express');
 const OpenAI = require('openai');
 const resolveUser = require('../middleware/resolveUser');
+const adminOnly = require('../middleware/adminOnly');
 
 module.exports = (pool) => {
   const router = express.Router();
@@ -68,9 +69,7 @@ module.exports = (pool) => {
       if (lookup.rows.length === 0) return res.status(404).json({ error: 'Comment not found.' });
 
       const isAuthor = lookup.rows[0].user_id === userId;
-      const adminOids = (process.env.ADMIN_OIDS || '').split(',').map(s => s.trim()).filter(Boolean);
-      const callerOid = req.auth?.oid || req.auth?.sub;
-      const isAdmin = callerOid && adminOids.includes(callerOid);
+      const isAdmin = isAuthor || await adminOnly.isAdmin(pool, req.auth?.oid || req.auth?.sub);
 
       if (!isAuthor && !isAdmin) return res.status(403).json({ error: 'Not authorized to delete this comment.' });
 
