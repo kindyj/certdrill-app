@@ -23,18 +23,6 @@ const makeAdminTopicsMergeRouter = require('./adminTopicsMerge');
 
 const ADMIN_OID = 'admin-oid-under-test';
 
-// Kept from when deleteQuestion.js read ADMIN_OIDS itself; the gate is stubbed above.
-async function withAdminOids(fn) {
-  const before = process.env.ADMIN_OIDS;
-  process.env.ADMIN_OIDS = ADMIN_OID;
-  try {
-    return await fn();
-  } finally {
-    if (before === undefined) delete process.env.ADMIN_OIDS;
-    else process.env.ADMIN_OIDS = before;
-  }
-}
-
 async function request(mount, method, path, body) {
   const app = express();
   app.use(express.json());
@@ -77,7 +65,7 @@ test('DELETE /questions/:id returns 500 when no database client can be acquired'
   let connects = 0;
   const pool = { connect: async () => { connects += 1; throw new Error('timeout exceeded when trying to connect'); } };
 
-  const res = await withAdminOids(() => deleteQuestion(pool));
+  const res = await deleteQuestion(pool);
 
   assert.equal(connects, 1);
   assert.equal(res.status, 500);
@@ -89,7 +77,7 @@ test('DELETE /questions/:id returns 500 and releases the client when the delete 
   const client = fakeClient(/DELETE FROM user_answers|ROLLBACK/);
   const pool = { connect: async () => client };
 
-  const res = await withAdminOids(() => deleteQuestion(pool));
+  const res = await deleteQuestion(pool);
 
   assert.equal(res.status, 500);
   assert.equal(res.body.message, 'Error deleting question');
@@ -108,7 +96,7 @@ test('DELETE /questions/:id still deletes and commits when nothing fails', async
   };
   const pool = { connect: async () => client };
 
-  const res = await withAdminOids(() => deleteQuestion(pool));
+  const res = await deleteQuestion(pool);
 
   assert.equal(res.status, 200);
   assert.equal(res.body.success, true);

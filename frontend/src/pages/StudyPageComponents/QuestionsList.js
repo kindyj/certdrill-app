@@ -114,7 +114,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     if (!window.confirm('Are you sure you want to delete this question?')) return;
     authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' })
       .then((res) => res.json())
-      .then((data) => alert(data.message))
+      .then((data) => alert(data.message || data.error))
       .catch((err) => { console.error('Error deleting question:', err); alert('Error deleting question.'); });
   };
 
@@ -127,7 +127,12 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       return;
     }
     if (!window.confirm('Are you sure you want to delete this question?')) return;
-    await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' });
+    const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.message || data.error || 'Error deleting question.');
+      return;
+    }
     onGenerateQuestion();
   };
 

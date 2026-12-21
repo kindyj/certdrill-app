@@ -16,10 +16,11 @@ const PLAIN_OID = 'oid-without-admin-role';
 const AUTHOR_USER_ID = 1;
 const OTHER_USER_ID = 2;
 
-function fakePool({ adminOids = [ADMIN_OID] } = {}) {
+function fakePool({ adminOids = [ADMIN_OID], roleLookupFails = false } = {}) {
   const state = { deletedQuestions: 0, deletedComments: 0, connects: 0 };
   const run = async (text, params = []) => {
     if (/FROM user_roles/.test(text)) {
+      if (roleLookupFails) throw new Error('role lookup unavailable');
       return { rows: adminOids.includes(params[0]) ? [{ '?column?': 1 }] : [] };
     }
     if (/INSERT INTO users/.test(text)) {
@@ -48,10 +49,11 @@ function fakePool({ adminOids = [ADMIN_OID] } = {}) {
   };
 }
 
-async function request(oid, mount, method, path) {
+async function request(auth, mount, method, path) {
+  const claims = typeof auth === 'string' ? { oid: auth } : auth;
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { req.auth = { oid }; next(); }); // stands in for middleware/auth
+  app.use((req, _res, next) => { req.auth = claims; next(); }); // stands in for middleware/auth
   mount(app);
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -76,15 +78,15 @@ async function withoutAdminOidsEnv(fn) {
   }
 }
 
-const deleteQuestion = (oid, pool) => request(
-  oid,
+const deleteQuestion = (auth, pool) => request(
+  auth,
   (app) => app.use('/api/questions/:questionId', makeDeleteQuestionRouter(pool)),
   'DELETE',
   '/api/questions/7',
 );
 
-const deleteComment = (oid, pool) => request(
-  oid,
+const deleteComment = (auth, pool) => request(
+  auth,
   (app) => app.use('/api', makeQuestionCommentsRouter(pool)),
   'DELETE',
   '/api/comments/5',
@@ -134,6 +136,49 @@ test('comment delete: the author deletes their own comment without the admin rol
   pool.query = async (text, params) =>
     /INSERT INTO users/.test(text) ? { rows: [{ id: AUTHOR_USER_ID }] } : originalQuery(text, params);
   const res = await withoutAdminOidsEnv(() => deleteComment(PLAIN_OID, pool));
+  assert.equal(res.status, 200);
+  assert.equal(pool.state.deletedComments, 1);
+});
+
+test('question delete: a failed role lookup denies a caller who is not in ADMIN_OIDS', async () => {
+  const pool = fakePool({ roleLookupFails: true });
+  const res = await withoutAdminOidsEnv(() => deleteQuestion(ADMIN_OID, pool));
+  assert.equal(res.status, 403);
+  assert.equal(pool.state.deletedQuestions, 0);
+});
+
+test('comment delete: a failed role lookup denies a caller who is neither author nor in ADMIN_OIDS', async () => {
+  const pool = fakePool({ roleLookupFails: true });
+  const res = await withoutAdminOidsEnv(() => deleteComment(PLAIN_OID, pool));
+  assert.equal(res.status, 403);
+  assert.equal(pool.state.deletedComments, 0);
+});
+
+test('question delete: with the role lookup failing, a caller listed in ADMIN_OIDS is still allowed', async () => {
+  const pool = fakePool({ roleLookupFails: true });
+  const before = process.env.ADMIN_OIDS;
+  process.env.ADMIN_OIDS = ADMIN_OID;
+  try {
+    const res = await deleteQuestion(ADMIN_OID, pool);
+    assert.equal(res.status, 200);
+    assert.equal(pool.state.deletedQuestions, 1);
+  } finally {
+    if (before === undefined) delete process.env.ADMIN_OIDS;
+    else process.env.ADMIN_OIDS = before;
+  }
+});
+
+test('question delete: a token with only a sub claim is checked by that sub', async () => {
+  const pool = fakePool({ adminOids: ['sub-with-admin-role'] });
+  const allowed = await withoutAdminOidsEnv(() => deleteQuestion({ sub: 'sub-with-admin-role' }, pool));
+  assert.equal(allowed.status, 200);
+  const denied = await withoutAdminOidsEnv(() => deleteQuestion({ sub: 'some-other-sub' }, pool));
+  assert.equal(denied.status, 403);
+});
+
+test('comment delete: a token with only a sub claim is checked by that sub', async () => {
+  const pool = fakePool({ adminOids: ['sub-with-admin-role'] });
+  const res = await withoutAdminOidsEnv(() => deleteComment({ sub: 'sub-with-admin-role' }, pool));
   assert.equal(res.status, 200);
   assert.equal(pool.state.deletedComments, 1);
 });
