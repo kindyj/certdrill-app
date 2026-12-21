@@ -58,6 +58,7 @@ A pull request merges when four required checks are green: **`secret-scan`, `bac
 - **Duplicate questions:** `functions/duplicateCheck.js`. A candidate repeats an existing question in its topic when the two question embeddings are at or above 0.80 cosine **and** the two correct answers' embeddings are at or above 0.65; wording alone cannot tell a repeat from a contrasting question. `generateQuestion` shows the model the topic's questions with their answers (`functions/questionPrompt.js`). A scheduled job's repeat is replaced once, with the rejected candidate added to that list, before `too_similar` is thrown; a user's request gets one attempt, because a second model call outlasts the time the Study page waits. Each attempt is a paid model call inside one `generateQuestion` call, so one usage row. Every candidate that came close in wording logs one `duplicate_check` JSON line with both similarities, rejected or not: read those before changing either threshold.
 - **Grading:** free-text answers are compared with the stored answer by embedding similarity (`functions/similarity.js`, `functions/getEmbeddingsFromOpenAI.js`); the same embeddings stop duplicate questions.
 - **Lab guides:** `routes/newLabGuide.js`. **YouTube links:** `functions/callYoutube.js`.
+- **Every YouTube Data API request goes through `functions/youtubeClient.js`,** an axios instance with a 15-second timeout; plain `axios` has none and waits forever for an upstream that never answers. A new call uses the client too, and `functions/youtubeClient.test.js` shows how to test one against a server that never answers.
 - **Comment moderation:** `routes/questionComments.js` sends each new comment to the moderation API and rejects flagged text with a 400.
 - **Prompts live in `backend/prompts/*.txt`,** never inline in JS.
 
@@ -74,7 +75,6 @@ All are registered with `{ timezone: 'UTC' }`.
 | `0 2 * * *` | `checkVideoRatings` | alerts on low-rated videos |
 | `0 3 * * *` | `validityCheck` | soft-deletes questions scoring ≤89 (sets `deleted_at`) |
 | `0 4 * * *` | `validateTopic` | topic URLs and currency |
-| `0 9 * * 1` | `linkedinWeeklyPost` | Question of the Week |
 | `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
 
 `labGuideRunner` is commented out on purpose because of its cost per run. Do not re-enable it.
@@ -92,20 +92,21 @@ One environment variable stops every path that creates a question. It is read at
 
 ### Capping the scheduled jobs: `SCHEDULED_GENERATION_DAILY_CAP`
 
-How many questions the four scheduled jobs may start per UTC day, all together. Read at call time, like the pause; parsed in `functions/scheduledGenerationCap.js`, counted and enforced in `functions/scheduledGenerationCount.js`. `GET /health` reports it as `scheduledDailyCap` (a number, or `null` for no cap) and a `[startup]` log line states it.
+How many generation calls the four scheduled jobs may make per UTC day, all together (a call that creates no question still counts). Read at call time, like the pause; parsed in `functions/scheduledGenerationCap.js`, counted and enforced in `functions/scheduledGenerationCount.js`. `GET /health` reports it as `scheduledDailyCap` (a number, or `null` for no cap) and a `[startup]` log line states it.
 
 - **Unset or empty means no cap. A whole number is the cap; `0` stops the scheduled jobs. Any other set value is treated as `0` with a warning,** never as no cap. An absent variable is handled before any `String()` call (`scheduledGenerationCap.test.js` holds the line).
 - **It covers the scheduled jobs only.** A user's Generate request passes no scheduled `source`, so the cap never sees it; its limiter and `checkQuota` bound it.
 - **The count is today's `ai_usage` rows whose endpoint is a scheduled `source`** (`SCHEDULED_SOURCES`). Each scheduled call writes exactly one, so a call that creates nothing still uses its slot, and a question soft-deleted later still counts. The `questions` table records no creation time or origin, which is why the count reads `ai_usage`. A new scheduled job must be added to `SCHEDULED_SOURCES`.
 - **The day is midnight UTC by the database clock,** the same clock as `ai_usage.created_at`.
 - **Each job checks the cap after the pause and above its `isRunning` latch,** for the same reason as the pause guard.
-- **`generateQuestion` claims the slot above its `try`.** In one transaction holding an advisory lock, it counts and inserts the call's `ai_usage` row, and the `finally` then only fills in the duration. The lock is what stops two jobs that fire together (the daily job and the deficit job both run at 00:00) from both taking the last slot; the job's own check is only an early exit. A refused call throws `ScheduledCapReachedError`, which each job logs as a skip.
+- **`generateQuestion` claims the slot above its `try`.** In one transaction holding an advisory lock, it counts and inserts the call's `ai_usage` row, and the `finally` then only fills in the duration. The lock is what stops two jobs that fire together (the daily job and the deficit job both run at 00:00) from both taking the last slot; the job's own check is only an early exit. A refused call throws `ScheduledCapReachedError`, which each job logs as a skip. The transaction sets `lock_timeout = '10s'`; a lock wait that times out is rolled back and thrown as `ScheduledSlotBusyError` (a kind of `ScheduledCapReachedError`), which each job skips with a `console.warn` through `logScheduledSkip`.
+- **Call `listenForClientErrors(client, label)` (`functions/clientErrorListener.js`) right after every `pool.connect()` and call the function it returns before `client.release()`.** The cap claim, question delete and topic merge do. Test doubles for a checked-out client need `on` and `removeListener`.
 
 ### Soft-deleted questions
 
 `validityCheck` (and the admin check-validity route, which has its own copy of the logic) sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. It never touches `user_answers`.
 
-- **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the LinkedIn post, the admin lists, and `validityCheck`'s own candidate query.
+- **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the admin lists, and `validityCheck`'s own candidate query.
 - **`routes/profile.js` and the admin activity feed deliberately do not filter,** so a user's history and streak are unchanged when a question is withdrawn. Do not add the filter there.
 
 ### Subtopics: questions shared between topics
@@ -120,7 +121,7 @@ A subtopic is subject matter more than one topic covers. `subtopics` is one glob
 - **The lab guide identifies a question by its id** (`questionId` in the request), and the topic in the request must serve that question or be the question's own topic. The guide is written from the stored answer, not the one in the request. A request without the id, from a page loaded before the id was sent, is still matched by topic and answer.
 - **Profile figures are per (topic, question).** One answer to a shared question counts under each topic that serves it, so `DISTINCT ON` and window partitions there include `topic_id`. `shared_answered` on a profile topic is how many of its answered questions were generated for another topic.
 - **A topic with linked subtopics generates for the emptiest one** (`functions/subtopicForGeneration.js`): fewest live questions first, leaving out a link already at its `max_questions`. The new question is stored with that subtopic, the model is told the subtopic (`prompts/NewQuestionSubtopicFocus.txt`), and the questions it is shown and checked against are the subtopic's, whichever topic made them, plus the topic's own untagged ones. With no linked subtopic, or all of them at their cap, the topic generates for itself exactly as before. This applies to the scheduled jobs and a user's request alike; the pause, the daily cap and the usage accounting in `generateQuestion` are untouched. Tests: `functions/generateQuestionSubtopic.db.test.js`.
-- **Still by `topic_id`, on purpose:** Study Everything, the daily question, the LinkedIn post, the validity check, the admin question list and activity feed (each names a question's own topic), and the duplicate check in `generateQuestion` for a topic that has no linked subtopic with room.
+- **Still by `topic_id`, on purpose:** Study Everything, the daily question, the validity check, the admin question list and activity feed (each names a question's own topic), and the duplicate check in `generateQuestion` for a topic that has no linked subtopic with room.
 - **The view and its readers are tested against PostgreSQL, not a fake pool:** `routes/sharedQuestions.db.test.js`. A fake pool runs no SQL, and here the SQL is the subject. See "Tests that need a database" below. To change the view or a reader, also compare every affected endpoint before and after with no question tagged; the answers must not change.
 
 ### `topics.expected_exam_questions`
@@ -142,6 +143,16 @@ Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimi
 Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every other `type` (`question_flag`, `question_validity`, `video_rating`, `topic_validation`, `new_topic`) is written by the server and never through that route, which is why the route accepts only the three user types.
 
 **Any handler that calls a string method on a request field checks it with `typeof` first, before the `try`.**
+
+### Errors in route handlers
+
+An error a handler throws or rejects, before or after an `await`, ends in `middleware/errorHandler.js`, the last middleware in `server.js`: it is logged and answered as JSON, and the process keeps serving.
+
+- **`server.js` requires `express-async-errors` straight after Express.** Express 4 ignores the promise an async handler returns; the package passes its rejection to `next(err)`. It wraps each handler as it is registered, so it must load before any route or router is created. Express 5 does this itself; drop the require when upgrading.
+- **The answer is a 500 with a generic body,** except a 4xx error marked `expose` (`express.json()` on a body it cannot parse), which keeps its status. An error carrying an upstream API's status (401, 429) is still a 500.
+- **Token errors still get their 401 from the handler just above it.** Keep `errorHandler` last.
+- **The `uncaughtException` and `unhandledRejection` handlers stay** as the last resort for errors outside a request.
+- `middleware/errorHandler.test.js` runs `server.js`'s own lines in a child process next to routes that throw.
 
 ## The database
 

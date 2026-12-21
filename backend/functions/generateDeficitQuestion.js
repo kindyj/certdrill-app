@@ -1,6 +1,6 @@
 const generateQuestion = require('./generateQuestion');
 const { isGenerationPaused } = require('./generationPause');
-const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('./scheduledGenerationCount');
+const { scheduledCapStatus, ScheduledCapReachedError, capReachedText, logScheduledSkip } = require('./scheduledGenerationCount');
 const { TOPIC_DEFICIT_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL } = require('./topicTarget');
 
 let isRunning = false;
@@ -58,7 +58,7 @@ async function generateDeficitQuestion(pool) {
                 // The cap filled after the check above: another job took the last
                 // slot, or an earlier too_similar attempt in this run used it.
                 if (err instanceof ScheduledCapReachedError) {
-                    console.log(`[deficit-cron] Skipping — ${capReachedText(err)}`);
+                    logScheduledSkip('deficit-cron', err);
                     return;
                 }
                 if (err.message === 'too_similar') {

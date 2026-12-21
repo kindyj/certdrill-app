@@ -28,6 +28,10 @@ if (process.env.APPLICATIONINSIGHTS_CONNECTION_STRING) {
 
 require('dotenv').config();
 const express = require('express');
+// Passes an async handler's rejection to next(err), as Express 4 already does for a synchronous
+// throw, so it reaches errorHandler below. It wraps each handler as it is registered, so it
+// must load before any route or router is created.
+require('express-async-errors');
 const cors = require('cors');
 const cron = require('node-cron');
 const { Pool } = require('pg');
@@ -36,6 +40,7 @@ const aiLogger = require('./middleware/aiLogger');
 const auth = require('./middleware/auth');
 const adminOnly = require('./middleware/adminOnly');
 const checkQuota = require('./middleware/checkQuota');
+const errorHandler = require('./middleware/errorHandler');
 const { feedbackLimiter } = require('./middleware/feedbackLimiter');
 const { aiGenerationLimiter, aiLimiter, studyLimiter, adminAiLimiter } = require('./middleware/aiLimiters');
 const validityCheck = require('./functions/validityCheck');
@@ -47,7 +52,6 @@ const checkVideoRatings = require('./functions/checkVideoRatings');
 const generateDeficitQuestion = require('./functions/generateDeficitQuestion');
 const generateNearCompleteQuestion = require('./functions/generateNearCompleteQuestion');
 const generateLowestCountQuestion = require('./functions/generateLowestCountQuestion');
-const linkedinWeeklyPost = require('./functions/linkedinWeeklyPost');
 const validateTopic = require('./functions/validateTopic');
 const sendDailyReminders = require('./functions/sendDailyReminders');
 
@@ -153,11 +157,6 @@ app.get('/ready', async (req, res) => {
         res.status(503).json({ status: 'not-ready', error: err.message });
     }
 });
-
-// Cron: LinkedIn Question of the Week — every Monday at 9 AM UTC
-cron.schedule('0 9 * * 1', () => {
-    linkedinWeeklyPost(pool).catch(err => console.error('[linkedin-cron] Failed:', err));
-}, { timezone: 'UTC' });
 
 // Cron: video rating check at 2 AM UTC daily
 cron.schedule('0 2 * * *', () => {
@@ -280,6 +279,9 @@ app.use((err, req, res, next) => {
     }
     next(err);
 });
+
+// Every other error: logged, answered as JSON, and the process keeps serving. Keep it last.
+app.use(errorHandler);
 
 const PORT = process.env.PORT || 3001;
 console.log(`[startup] Mounting routes — Node ${process.version}, env=${process.env.NODE_ENV || 'development'}`);

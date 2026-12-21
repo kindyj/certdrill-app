@@ -2,7 +2,8 @@
 
 const generateQuestion = require('../functions/generateQuestion');
 const { isGenerationPaused } = require('../functions/generationPause');
-const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('../functions/scheduledGenerationCount');
+const { getScheduledDailyCap } = require('../functions/scheduledGenerationCap');
+const { scheduledCapStatus, ScheduledCapReachedError, capReachedText, logScheduledSkip } = require('../functions/scheduledGenerationCount');
 
 /**
  * Picks a random topic and generates a new question for it.
@@ -35,7 +36,7 @@ async function generateTodayQuestion(pool) {
     } catch (err) {
         // Another job took the last slot after the check above.
         if (err instanceof ScheduledCapReachedError) {
-            console.log(`[daily-question-cron] Skipping — ${capReachedText(err)}`);
+            logScheduledSkip('daily-question-cron', err);
             return;
         }
         throw err;
@@ -70,7 +71,9 @@ function setupDailyQuestion(app, pool) {
             // The homepage prints "New question generated every day" beside this.
             // While the switch is on that is simply untrue, and this is a PUBLIC,
             // unauthenticated page with no other channel to learn it from.
-            row.generation_paused = isGenerationPaused();
+            // The promise is made by the scheduled jobs, so a daily cap of 0 (or a
+            // value that does not parse, which reads as 0) breaks it the same way.
+            row.generation_paused = isGenerationPaused() || getScheduledDailyCap() === 0;
             return res.json(row);
         } catch (err) {
             console.error('Error fetching daily question:', err);
