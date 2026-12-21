@@ -76,6 +76,11 @@ export function selectHolding(container, value) {
   return [...container.querySelectorAll('select')].find((s) => s.querySelector(`option[value="${value}"]`)) || null;
 }
 
+// The text of every message the page announces as an alert, in page order.
+export function alerts(container) {
+  return [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
+}
+
 export function text(container) {
   return container.textContent;
 }

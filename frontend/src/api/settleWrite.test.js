@@ -47,6 +47,11 @@ test('a 429 shows the server text that says when to come back', async () => {
   expect(result.message).toBe('Your answer was not saved. Too many requests. Please try again in about 3 minutes.');
 });
 
+test('the server text is shown without the space around it', async () => {
+  const result = await settleWrite(reply(429, { error: '  Try again in about 3 minutes.\n' }), FAILURE);
+  expect(result.message).toBe('Your answer was not saved. Try again in about 3 minutes.');
+});
+
 test('a 503 shows the server text', async () => {
   const result = await settleWrite(reply(503, { error: 'This feature is paused right now.' }), FAILURE);
   expect(result.ok).toBe(false);
@@ -54,7 +59,7 @@ test('a 503 shows the server text', async () => {
 });
 
 test('a 429 or 503 without usable server text falls back to try again', async () => {
-  for (const body of [undefined, {}, { error: '' }, { error: 42 }, { message: 'Success-shaped body' }]) {
+  for (const body of [undefined, {}, { error: '' }, { error: '   ' }, { error: 42 }, { message: 'Success-shaped body' }]) {
     const result = await settleWrite(reply(429, body), FAILURE);
     expect(result.ok).toBe(false);
     expect(result.message).toBe('Your answer was not saved. Please try again.');
@@ -76,4 +81,11 @@ test('a request that times out says so', async () => {
       data: null,
       message: 'Your answer was not saved. The request timed out. Please try again.',
     });
+});
+
+test('a request that rejects with no reason is not saved, and the helper still does not reject', async () => {
+  for (const reason of [undefined, null]) {
+    await expect(settleWrite(Promise.reject(reason), FAILURE))
+      .resolves.toEqual({ ok: false, status: null, data: null, message: 'Your answer was not saved. Please try again.' });
+  }
 });
