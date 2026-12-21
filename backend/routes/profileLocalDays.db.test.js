@@ -118,9 +118,13 @@ async function profile(get, oid) {
 //   q1 today, at an hour whose UTC date is not today (west: evening, east: morning)
 //   q2 yesterday at that same hour, and q3 yesterday at an hour whose UTC date is yesterday
 //   q4 thirty days ago, before the chart's window, so it is folded into the window's first day
-async function localDayScenario(side, { otherDateHour, sameDateHour }) {
+// Users on the other side of UTC are saved just before and just after this one, so a
+// query that read any zone but the caller's would count other days.
+async function localDayScenario(side, otherSide, { otherDateHour, sameDateHour }) {
   await withApp(async ({ pool, now, get }) => {
+    await addUser(pool, otherSide.zone);
     const user = await addUser(pool, side.zone);
+    await addUser(pool, otherSide.zone);
     const today = dateAt(now, side.offsetHours);
     const at = (day, hhmm) => storedUtc(day, hhmm, side.offsetHours);
     await answer(pool, user.id, { question: Q[0], correct: true, confidence: 3, at: at(today, otherDateHour) });
@@ -151,10 +155,10 @@ async function localDayScenario(side, { otherDateHour, sameDateHour }) {
 }
 
 test('west of UTC: an evening answer, already tomorrow in UTC, counts toward the local today', { skip }, () =>
-  localDayScenario(WEST, { otherDateHour: '20:00', sameDateHour: '09:00' }));
+  localDayScenario(WEST, EAST, { otherDateHour: '20:00', sameDateHour: '09:00' }));
 
 test('east of UTC: a morning answer, still yesterday in UTC, counts toward the local today', { skip }, () =>
-  localDayScenario(EAST, { otherDateHour: '06:00', sameDateHour: '18:00' }));
+  localDayScenario(EAST, WEST, { otherDateHour: '06:00', sameDateHour: '18:00' }));
 
 test('the streak is current through the local yesterday and not the day before', { skip }, () => withApp(async ({ pool, now, get }) => {
   const west = await addUser(pool, WEST.zone);
@@ -222,22 +226,27 @@ test('a user with no saved time zone has UTC days', { skip }, () => withApp(asyn
 const savedTimeZone = async (pool, userId) =>
   (await pool.query('SELECT time_zone FROM users WHERE id = $1', [userId])).rows[0].time_zone;
 
-test('PUT /me/time-zone saves a known zone and GET /me returns it', { skip }, () => withApp(async ({ pool, get, put }) => {
+test("PUT /me/time-zone saves a known zone on the caller only, and GET /me returns each caller's own", { skip }, () => withApp(async ({ pool, get, put }) => {
   const user = await addUser(pool, null);
+  const other = await addUser(pool, EAST.zone);
   assert.equal((await get('/api/me', user.oid)).body.timeZone, null);
+  assert.equal((await get('/api/me', other.oid)).body.timeZone, EAST.zone);
 
   const res = await put('/api/me/time-zone', user.oid, { timeZone: WEST.zone });
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { timeZone: WEST.zone });
   assert.equal(await savedTimeZone(pool, user.id), WEST.zone);
+  assert.equal(await savedTimeZone(pool, other.id), EAST.zone, "another user's zone is unchanged");
   assert.equal((await get('/api/me', user.oid)).body.timeZone, WEST.zone);
+  assert.equal((await get('/api/me', other.oid)).body.timeZone, EAST.zone);
 }));
 
-test('PUT /me/time-zone refuses a name PostgreSQL does not list and stores nothing', { skip }, () => withApp(async ({ pool, put }) => {
+test('PUT /me/time-zone refuses a name that is not a zone with daylight-saving rules and stores nothing', { skip }, () => withApp(async ({ pool, put }) => {
   const none = await addUser(pool, null);
   const saved = await addUser(pool, EAST.zone);
   // 'UTC+5' and '+05:00' are accepted by AT TIME ZONE but are not zone names.
-  for (const timeZone of ['Mars/Olympus_Mons', 'UTC+5', '+05:00', 'america/new_york', '']) {
+  // 'CET' is listed, but AT TIME ZONE reads it as a fixed offset (timeZoneNames.db.test.js).
+  for (const timeZone of ['Mars/Olympus_Mons', 'UTC+5', '+05:00', 'america/new_york', '', 'CET']) {
     for (const user of [none, saved]) {
       const res = await put('/api/me/time-zone', user.oid, { timeZone });
       assert.equal(res.status, 400, `${JSON.stringify(timeZone)} should be refused`);

@@ -77,16 +77,17 @@ const FIXTURE = `
     (900001, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${A}),
     (900002, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${B}),
     (900003, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${D});
+  -- answered_at holds UTC wall-clock time, whatever the session's time zone.
   INSERT INTO user_answers (user_id, question_id, selected_answer, is_correct, confidence, answered_at) VALUES
-    (900001, 900001, 'x', false, NULL, NOW() - INTERVAL '3 days'),
-    (900001, 900001, 'x', true,  2,    NOW() - INTERVAL '2 days'),
-    (900001, 900001, 'x', true,  3,    NOW() - INTERVAL '1 day'),
-    (900001, 900002, 'x', true,  1,    NOW()),
-    (900001, 900003, 'x', true,  NULL, NOW() - INTERVAL '1 day'),
-    (900001, 900007, 'x', true,  NULL, NOW() - INTERVAL '2 days'),
-    (900001, 900009, 'x', true,  NULL, NOW() - INTERVAL '2 days'),
-    (900001, 900011, 'x', true,  2,    NOW() - INTERVAL '1 day'),
-    (900001, 900006, 'x', true,  NULL, NOW() - INTERVAL '1 day');
+    (900001, 900001, 'x', false, NULL, (NOW() AT TIME ZONE 'UTC') - INTERVAL '3 days'),
+    (900001, 900001, 'x', true,  2,    (NOW() AT TIME ZONE 'UTC') - INTERVAL '2 days'),
+    (900001, 900001, 'x', true,  3,    (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day'),
+    (900001, 900002, 'x', true,  1,    (NOW() AT TIME ZONE 'UTC')),
+    (900001, 900003, 'x', true,  NULL, (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day'),
+    (900001, 900007, 'x', true,  NULL, (NOW() AT TIME ZONE 'UTC') - INTERVAL '2 days'),
+    (900001, 900009, 'x', true,  NULL, (NOW() AT TIME ZONE 'UTC') - INTERVAL '2 days'),
+    (900001, 900011, 'x', true,  2,    (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day'),
+    (900001, 900006, 'x', true,  NULL, (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day');
 `;
 
 // Runs `fn` against the real routers, mounted on a pool whose work is rolled back.

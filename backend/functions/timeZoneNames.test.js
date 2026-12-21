@@ -27,6 +27,14 @@ test('a name is known only if PostgreSQL lists it, exactly as listed', async () 
   assert.match(pool.calls[0], /FROM pg_timezone_names/);
 });
 
+test('the four listed names AT TIME ZONE reads as fixed-offset abbreviations are refused', async () => {
+  const pool = scriptedPool([['CET', 'EET', 'MET', 'WET', 'Europe/Brussels', 'UTC']]);
+  const isKnownTimeZone = makeTimeZoneCheck(pool);
+  for (const name of ['CET', 'EET', 'MET', 'WET']) assert.equal(await isKnownTimeZone(name), false, name);
+  assert.equal(await isKnownTimeZone('Europe/Brussels'), true);
+  assert.equal(await isKnownTimeZone('UTC'), true);
+});
+
 test('the list is read once and kept', async () => {
   const pool = scriptedPool([['UTC']]);
   const isKnownTimeZone = makeTimeZoneCheck(pool);
