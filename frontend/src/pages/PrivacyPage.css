@@ -177,3 +177,25 @@
 .privacy-back-link:hover {
     color: var(--color-accent);
 }
+
+/* ── Small phones (≤480px) ── */
+@media (max-width: 480px) {
+    .privacy-inner {
+        padding: 48px 18px 64px;
+    }
+
+    .privacy-meta {
+        margin-bottom: 32px;
+        padding-bottom: 24px;
+    }
+
+    .privacy-section {
+        margin-bottom: 28px;
+        padding-bottom: 28px;
+    }
+
+    .privacy-table th,
+    .privacy-table td {
+        padding: 10px 12px;
+    }
+}

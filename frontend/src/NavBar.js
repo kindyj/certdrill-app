@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { useRoles } from './context/RolesContext';
+import InstallAppItem from './components/InstallAppItem';
 import './NavBar.css';
 
 const MIN_SCALE = 70;
@@ -113,6 +114,7 @@ function NavBarThing() {
                             </Link>
                         </li>
                     ))}
+                    <InstallAppItem onSelect={() => setMenuOpen(false)} />
                 </ul>
 
                 <div className="navbar-auth">
