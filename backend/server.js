@@ -54,6 +54,8 @@ const generateNearCompleteQuestion = require('./functions/generateNearCompleteQu
 const generateLowestCountQuestion = require('./functions/generateLowestCountQuestion');
 const validateTopic = require('./functions/validateTopic');
 const sendDailyReminders = require('./functions/sendDailyReminders');
+const stripeWebhook = require('./routes/stripeWebhook');
+const { createStripeWebhookPool } = require('./functions/stripeWebhookPool');
 
 // AI rate limiters live in middleware/aiLimiters.js so they can be unit-tested with
 // a real 429 assertion — server.js calls app.listen() on require and can never be
@@ -62,16 +64,9 @@ const sendDailyReminders = require('./functions/sendDailyReminders');
 // Express app setup
 const app = express();
 app.set('trust proxy', 1); // Azure App Service sits behind a reverse proxy
-app.use(express.json());
-app.use(cors({
-    origin: process.env.ALLOWED_ORIGINS?.split(',').map(o => o.trim()) || ['http://localhost:3000'],
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-}));
 
-// PostgreSQL connection pool
-const pool = new Pool({
+// PostgreSQL connection settings, for the app's pool and the Stripe webhook's
+const poolSettings = {
     user: process.env.DB_USER,
     host: process.env.DB_HOST,
     database: process.env.DB_NAME,
@@ -83,7 +78,10 @@ const pool = new Pool({
     connectionTimeoutMillis: 5000,   // fail fast if all 10 slots busy (surfaces bugs, avoids silent hangs)
     keepAlive: true,                 // send TCP keepalives so Azure LB doesn't drop idle sockets
     keepAliveInitialDelayMillis: 10000,
-});
+};
+
+// PostgreSQL connection pool
+const pool = new Pool(poolSettings);
 
 // Prevent unhandled 'error' event crash when an idle client is dropped by Azure
 pool.on('error', (err) => {
@@ -94,6 +92,19 @@ pool.query('SELECT NOW()', (err, res) => {
     if (err) console.error('Error connecting to the database:', err);
     else console.log('Connected to the database at:', res.rows[0].now);
 });
+
+// Stripe's webhook. Mounted before express.json(), because its signature covers the raw
+// body, and before the auth middleware, because Stripe sends no user token. It has its own
+// pool of two connections, otherwise with these settings, built on its first event.
+app.use('/api/stripe/webhook', stripeWebhook(() => createStripeWebhookPool(poolSettings)));
+
+app.use(express.json());
+app.use(cors({
+    origin: process.env.ALLOWED_ORIGINS?.split(',').map(o => o.trim()) || ['http://localhost:3000'],
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+}));
 
 // Schema-drift check at boot — issues #115 / #116. Loudest possible warning that this
 // build shipped ahead of its migration. Best-effort: never let it stop the server.

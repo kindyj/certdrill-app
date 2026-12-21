@@ -2,10 +2,23 @@ const express = require('express');
 const resolveUser = require('../middleware/resolveUser');
 const { isGenerationPaused } = require('../functions/generationPause');
 const { makeTimeZoneCheck } = require('../functions/timeZoneNames');
+const { isSubscribed } = require('../functions/stripeSubscriptions');
 
 module.exports = (pool) => {
   const router = express.Router();
   const isKnownTimeZone = makeTimeZoneCheck(pool);
+
+  // The caller's `plan` for GET /api/me: 'subscribed' while isSubscribed() holds,
+  // else 'free', and null when the lookup fails. That failure is handled here on
+  // its own, so the roles and generationPaused that drive the UI still arrive.
+  // Gate paid features on isSubscribed() itself, never on this field.
+  const planOf = (userId) => isSubscribed(pool, userId).then(
+    (subscribed) => (subscribed ? 'subscribed' : 'free'),
+    () => {
+      console.error('[me] plan lookup failed; answering plan: null');
+      return null;
+    },
+  );
 
   // GET /api/me — returns the authenticated caller's roles, plus whether new
   // question generation is currently paused. RolesContext already fetches this on
@@ -15,17 +28,22 @@ module.exports = (pool) => {
   //
   // `timeZone` is the zone saved on the user (null if none), so the client saves
   // the browser's zone only when it differs.
+  //
+  // `plan` comes from planOf above. Roles are reported separately and do not
+  // change it.
   router.get('/me', async (req, res) => {
     try {
       const userId = await resolveUser(req, pool);
-      const [rolesResult, userResult] = await Promise.all([
+      const [rolesResult, userResult, plan] = await Promise.all([
         pool.query('SELECT role FROM user_roles WHERE user_id = $1', [userId]),
         pool.query('SELECT time_zone FROM users WHERE id = $1', [userId]),
+        planOf(userId),
       ]);
       res.json({
         roles: rolesResult.rows.map(r => r.role),
         generationPaused: isGenerationPaused(),
         timeZone: userResult.rows[0].time_zone,
+        plan,
       });
     } catch (err) {
       console.error('[me] error:', err.message);

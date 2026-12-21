@@ -57,7 +57,8 @@ const CLAIM_SQL = 'INSERT INTO ai_usage (user_id, endpoint) VALUES (NULL, $1) RE
 
 // pg_advisory_xact_lock(int4, int4). The two-key form has its own key space, apart
 // from the single-bigint form node-pg-migrate uses for its lock. The pair is
-// arbitrary; nothing else in this codebase takes an advisory lock.
+// arbitrary; the Stripe webhook's locks use a different first key
+// (SUBSCRIPTION_LOCK_KEY in ./stripeSubscriptions.js).
 const CLAIM_LOCK_KEYS = Object.freeze([4127, 1]);
 
 /** Thrown by claimScheduledSlot (and so by generateQuestion) when the day's cap is used up. */
