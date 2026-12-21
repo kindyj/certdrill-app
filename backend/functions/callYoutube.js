@@ -1,4 +1,4 @@
-const axios = require("axios");
+const youtubeClient = require("./youtubeClient");
 require("dotenv").config(); // Load environment variables from a .env file for local development
 
 /**
@@ -20,7 +20,7 @@ const fetchTopYouTubeVideo = async (searchQuery, excludeIds = []) => {
     )}&type=video&maxResults=${MAX_RESULTS}`;
 
     // Fetch data from YouTube API
-    const response = await axios.get(url);
+    const response = await youtubeClient.get(url);
 
     // Check if we got results
     if (!response.data.items || response.data.items.length === 0) {
@@ -34,7 +34,7 @@ const fetchTopYouTubeVideo = async (searchQuery, excludeIds = []) => {
 
     // Filter to embeddable videos only
     const ids = candidates.map(item => item.id.videoId).join(',');
-    const statusRes = await axios.get(
+    const statusRes = await youtubeClient.get(
       `https://www.googleapis.com/youtube/v3/videos?key=${API_KEY}&id=${ids}&part=status`
     );
     const embeddableIds = new Set(
