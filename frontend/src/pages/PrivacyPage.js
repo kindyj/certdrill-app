@@ -9,7 +9,7 @@ function PrivacyPage() {
                 <div className="privacy-eyebrow">Legal</div>
                 <h1 className="privacy-title">Privacy Policy</h1>
                 <p className="privacy-meta">
-                    <strong>CertDrill</strong> · Effective date: February 26, 2026 · Last updated: December 19, 2026
+                    <strong>CertDrill</strong> · Effective date: December 20, 2026 · Last updated: December 20, 2026
                 </p>
 
                 <section className="privacy-section">
@@ -21,10 +21,22 @@ function PrivacyPage() {
                     <h2 className="privacy-h2">What data we collect</h2>
 
                     <h3 className="privacy-h3">Account information</h3>
-                    <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. We receive your name and email address from Microsoft and store a unique identifier linked to your account. We do not store your password — Microsoft manages credentials entirely.</p>
+                    <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. Microsoft sends our server a unique identifier for your account and the display name on it. We store both in our database. We do not store your password — Microsoft manages credentials entirely — and our server does not store your email address.</p>
 
                     <h3 className="privacy-h3">Study activity</h3>
-                    <p>We store the answers you submit, confidence ratings you record, questions you have answered, study goals you set, and your answer history. This data is used solely to personalise your study experience.</p>
+                    <p>We store, linked to your account: the answers you submit (for a free-text question, the text you typed), whether each was correct, the confidence ratings you record, your study goals (the topic and dates), and your answer history. We also store the review schedule we calculate from your answers and ratings (when each question is next due), your up or down votes on videos, and which further-learning resources you have ticked as completed. This data is used solely to personalise your study experience.</p>
+
+                    <h3 className="privacy-h3">Reminder notifications</h3>
+                    <p>Reminders are optional and start only if you turn them on in your profile and allow notifications in your browser. When you do, we store your browser's push subscription (the address and keys your browser's push service gives us for sending you a notification), the hour of day you chose, and your time zone offset. We use them to send a daily reminder that names the topic of one of your study goals and the days left until its date. Notifications are delivered through your browser's push service, which is run by your browser's maker. If you turn reminders off, we delete the subscription.</p>
+
+                    <h3 className="privacy-h3">Data stored in your browser</h3>
+                    <p>The site keeps the following in your browser's local storage on your device. We use no advertising cookies.</p>
+                    <ul className="privacy-list">
+                        <li>Sign-in state and tokens, kept by the Microsoft sign-in library so you stay signed in between visits. They stay in your browser until you sign out or clear site data; any script running on this site can read them.</li>
+                        <li>Your display settings: theme, page scale, and whether the study sidebar is collapsed.</li>
+                        <li>The domain, group and topic you last selected, so Study and Profile reopen where you left off.</li>
+                    </ul>
+                    <p>The site also keeps a cached copy of its own pages and files in your browser so it loads faster; it does not cache data requests to our servers. Application Insights (see Usage data) may store its own identifier, as described there.</p>
 
                     <h3 className="privacy-h3">Comments and feedback</h3>
                     <p>If you post a comment on a question or submit feedback through the feedback form, the content of that submission is stored in our database.</p>
@@ -37,7 +49,8 @@ function PrivacyPage() {
                 <section className="privacy-section">
                     <h2 className="privacy-h2">How we use your data</h2>
                     <ul className="privacy-list">
-                        <li>To deliver and personalise the study experience</li>
+                        <li>To deliver and personalise the study experience, including scheduling when each question is next shown to you</li>
+                        <li>To send the study reminders you ask for</li>
                         <li>To track your progress and confidence over time</li>
                         <li>To generate AI-powered questions and grade your answers</li>
                         <li>To display relevant YouTube videos for further learning</li>
@@ -73,7 +86,7 @@ function PrivacyPage() {
                                 <tr>
                                     <td><strong>OpenAI</strong></td>
                                     <td>Question generation and answer grading</td>
-                                    <td>Question text and your submitted answers</td>
+                                    <td>For question generation and lab guides: topic names, existing question text and answers, and the topic names you type when you ask for a new topic. For free-text answers: the answer you type, together with the correct answer, to compare their meaning. For comment moderation: the text of each comment you post. We do not send your name, email address or account identifier. Answers to multiple-choice questions are not sent</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Google / YouTube</strong></td>
@@ -108,12 +121,12 @@ function PrivacyPage() {
 
                 <section className="privacy-section">
                     <h2 className="privacy-h2">Security</h2>
-                    <p>Your data is stored on Microsoft Azure infrastructure and protected by industry-standard security practices including encryption at rest and in transit. Authentication tokens are handled entirely by Microsoft and are never stored on our servers.</p>
+                    <p>Your data is stored on Microsoft Azure infrastructure and protected by industry-standard security practices including encryption at rest and in transit. Authentication tokens are issued by Microsoft and are never stored on our servers; your browser keeps a copy so you stay signed in (see Data stored in your browser).</p>
                 </section>
 
                 <section className="privacy-section">
                     <h2 className="privacy-h2">Children</h2>
-                    <p>CertDrill is an educational platform open to users of all ages. If you are under 13, please ensure a parent or guardian has reviewed this privacy policy and consents to your use of the platform. We do not knowingly collect any data beyond what is described in this policy, and no data is used for advertising or shared with third parties for commercial purposes.</p>
+                    <p>CertDrill is an educational platform open to users of all ages. If you are under 13, please ensure a parent or guardian has reviewed this privacy policy and consents to your use of the platform. We do not knowingly collect any data beyond what is described in this policy, and no data is used for advertising or sold. We share data only with the service providers listed above, to operate the platform.</p>
                     <p>If you are a parent or guardian with concerns about your child's account, contact us at <a href="mailto:joshkindy@gmail.com">joshkindy@gmail.com</a> and we will address them promptly.</p>
                 </section>
 
