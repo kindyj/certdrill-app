@@ -24,18 +24,6 @@ const makeAdminTopicsMergeRouter = require('./adminTopicsMerge');
 
 const ADMIN_OID = 'admin-oid-under-test';
 
-// deleteQuestion.js checks the caller against ADMIN_OIDS at request time.
-async function withAdminOids(fn) {
-  const before = process.env.ADMIN_OIDS;
-  process.env.ADMIN_OIDS = ADMIN_OID;
-  try {
-    return await fn();
-  } finally {
-    if (before === undefined) delete process.env.ADMIN_OIDS;
-    else process.env.ADMIN_OIDS = before;
-  }
-}
-
 async function request(mount, method, path, body) {
   const app = express();
   app.use(express.json());
@@ -78,7 +66,7 @@ test('DELETE /questions/:id returns 500 when no database client can be acquired'
   let connects = 0;
   const pool = { connect: async () => { connects += 1; throw new Error('timeout exceeded when trying to connect'); } };
 
-  const res = await withAdminOids(() => deleteQuestion(pool));
+  const res = await deleteQuestion(pool);
 
   assert.equal(connects, 1);
   assert.equal(res.status, 500);
@@ -90,7 +78,7 @@ test('DELETE /questions/:id returns 500 and releases the client when the delete 
   const client = fakeClient(/DELETE FROM user_answers|ROLLBACK/);
   const pool = { connect: async () => client };
 
-  const res = await withAdminOids(() => deleteQuestion(pool));
+  const res = await deleteQuestion(pool);
 
   assert.equal(res.status, 500);
   assert.equal(res.body.message, 'Error deleting question');
@@ -109,7 +97,7 @@ test('DELETE /questions/:id still deletes and commits when nothing fails', async
   };
   const pool = { connect: async () => client };
 
-  const res = await withAdminOids(() => deleteQuestion(pool));
+  const res = await deleteQuestion(pool);
 
   assert.equal(res.status, 200);
   assert.equal(res.body.success, true);
@@ -159,7 +147,7 @@ test('DELETE /questions/:id handles an error event on its client and removes the
     if (/DELETE FROM questions/.test(text)) return { rows: [{ id: 7 }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
-  const res = await withAdminOids(() => deleteQuestion({ connect: async () => client }));
+  const res = await deleteQuestion({ connect: async () => client });
   assert.equal(sawListener, 1);
   assert.equal(res.status, 200);
   assert.equal(client.listenerCount('error'), 0);
