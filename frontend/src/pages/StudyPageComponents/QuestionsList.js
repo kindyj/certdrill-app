@@ -611,8 +611,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                 <strong>Missing: </strong>{missingFields.join(', ')}
               </p>
               <div className="study-action-row" style={{ marginTop: 10 }}>
-                <button className="study-btn-danger" onClick={deleteQuestion}>Delete</button>
-                {!generationPaused && (
+                {isAdmin && (
+                  <button className="study-btn-danger" onClick={deleteQuestion}>Delete</button>
+                )}
+                {isAdmin && !generationPaused && (
                   <button className="study-btn-danger" onClick={deleteThenGenerate} disabled={generatingQuestion}>
                     {generatingQuestion ? 'Working…' : 'Replace'}
                   </button>

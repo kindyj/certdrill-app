@@ -8,8 +8,9 @@ const mockAuthFetch = jest.fn();
 jest.mock('../../hooks/useAuthFetch', () => ({
   useAuthFetch: () => ({ authFetch: mockAuthFetch }),
 }));
+const mockUseRoles = jest.fn();
 jest.mock('../../context/RolesContext', () => ({
-  useRoles: () => ({ generationPaused: false, isAdmin: false }),
+  useRoles: () => mockUseRoles(),
 }));
 
 const QUESTION = {
@@ -147,6 +148,7 @@ beforeEach(() => {
   unexpected = [];
   calls = [];
   mockAuthFetch.mockReset();
+  mockUseRoles.mockReturnValue({ generationPaused: false, isAdmin: false });
   window.alert = jest.fn();
 });
 
@@ -891,6 +893,51 @@ describe('fetching YouTube links: a video is found', () => {
     expect(button(c, 'Fetch YouTube')).toBeNull();
     expect(find(c, 'iframe[title="YouTube video"]').src).toContain('/embed/found');
     expect(find(c, 'iframe[title="Short YouTube video"]').src).toContain('/embed/brief');
+  });
+});
+
+describe('the quality warning', () => {
+  // The explanation is missing, so the warning shows once the answer is revealed.
+  const INCOMPLETE = { ...QUESTION, explanation: '' };
+
+  async function revealIncomplete(overrides) {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 120 }) });
+    const c = await show({ questions: [INCOMPLETE], ...overrides });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    return c;
+  }
+
+  test('a learner sees the warning and the Flag control, but not Delete or Replace', async () => {
+    mockUseRoles.mockReturnValue({ generationPaused: false, isAdmin: false });
+    const c = await revealIncomplete({ isAdmin: false });
+    const warning = find(c, '.study-quality-warning');
+
+    expect(warning).not.toBeNull();
+    expect(warning.textContent).toContain('Missing: explanation');
+    expect(button(warning, 'Delete')).toBeNull();
+    expect(button(warning, 'Replace')).toBeNull();
+    expect(button(c, 'Delete')).toBeNull();
+    expect(button(c, '⚑ Flag an issue')).not.toBeNull();
+  });
+
+  test('an admin sees Delete and Replace in the warning', async () => {
+    mockUseRoles.mockReturnValue({ generationPaused: false, isAdmin: true });
+    const c = await revealIncomplete({ isAdmin: true });
+    const warning = find(c, '.study-quality-warning');
+
+    expect(button(warning, 'Delete')).not.toBeNull();
+    expect(button(warning, 'Replace')).not.toBeNull();
+    expect(button(c, '⚑ Flag an issue')).not.toBeNull();
+  });
+
+  test('an admin does not see Replace while generation is paused', async () => {
+    mockUseRoles.mockReturnValue({ generationPaused: true, isAdmin: true });
+    const c = await revealIncomplete({ isAdmin: true });
+    const warning = find(c, '.study-quality-warning');
+
+    expect(button(warning, 'Delete')).not.toBeNull();
+    expect(button(warning, 'Replace')).toBeNull();
   });
 });
 
