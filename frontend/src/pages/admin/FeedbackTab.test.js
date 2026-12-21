@@ -75,3 +75,20 @@ test('a status change the server rejects is put back and says so', async () => {
   expect(text(c)).toContain('Video scored -10.');
   expect(find(c, '.fa-status').textContent).toBe('pending');
 });
+
+test('a status change that saves after a failed one clears the old message', async () => {
+  serve({
+    'PATCH /api/feedback/11': [
+      () => reply(500, { error: 'Database query error' }),
+      () => reply(200, { ...ITEMS[0], status: 'addressed' }),
+    ],
+  });
+  view = await render(<FeedbackTab />);
+  const c = view.container;
+  await click(button(c, 'Addressed'));
+  expect(text(c)).toContain('The status was not saved.');
+
+  await click(button(c, 'Addressed'));
+  expect(text(c)).not.toContain('Video scored -10.');
+  expect(text(c)).not.toContain('The status was not saved.');
+});

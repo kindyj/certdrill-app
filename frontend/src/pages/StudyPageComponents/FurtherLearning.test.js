@@ -115,6 +115,16 @@ test('a lab guide request the server rejects tells the user and offers the butto
   expect(text(c)).toContain('Step 1: open a terminal.');
 });
 
+test('a lab guide request answered with an error page that is not JSON tells the user and offers the button again', async () => {
+  serve({ 'POST /api/labguides/chatgpt': [() => reply(502)] });
+  const c = await show();
+  await click(button(c, '+ Generate Lab Guide (~60s)'));
+
+  expect(window.alert).toHaveBeenCalledTimes(1);
+  expect(window.alert).toHaveBeenCalledWith('The lab guide was not generated. Please try again.');
+  expect(button(c, '+ Generate Lab Guide (~60s)')).not.toBeNull();
+});
+
 test('a Done tick the server rejects is taken back and the user is told', async () => {
   serve({
     'POST /api/resource-completions': [

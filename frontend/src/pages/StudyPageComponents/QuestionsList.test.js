@@ -282,6 +282,29 @@ describe('submitting an answer', () => {
     expect(text(c)).toContain('Which port does SSH use by default?');
   });
 
+  test('a saved right answer is shown as right, with confidence buttons', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 108 }) });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    expect(isRevealed(c)).toBe(true);
+    expect(text(c)).toContain('Correct!');
+    expect(button(c, 'High')).not.toBeNull();
+  });
+
+  test('a saved wrong answer is shown as wrong, with no confidence buttons', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 109 }) });
+    const c = await show();
+    await chooseAnswer(c, '80');
+    await click(button(c, 'Submit Answer'));
+
+    expect(isRevealed(c)).toBe(true);
+    expect(radio(c, '80').closest('label').className).toContain('incorrect');
+    expect(text(c)).not.toContain('Correct!');
+    expect(button(c, 'High')).toBeNull();
+  });
+
   test('answering the last unanswered question offers to generate a new one', async () => {
     serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 100 }) });
     const c = await show();
@@ -493,6 +516,58 @@ describe('rating confidence', () => {
     expect(button(c, 'High')).not.toBeNull();
   });
 
+  test('a rating that failed is not reported on the next question', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 110 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 111 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/confidence/7': () => reply(500, {}),
+    });
+    const c = await show({ questions: [QUESTION, OTHER_QUESTION] });
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Your confidence rating was not saved.');
+
+    await click(button(c, 'Next Question →'));
+    await answerNextCorrectly(c);
+    expect(text(c)).not.toContain('was not saved');
+  });
+
+  test('a rating that failed is not reported on the first question of a new list', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 112 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 113 }),
+      'POST /api/confidence/7': () => reply(500, {}),
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Your confidence rating was not saved.');
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await answerNextCorrectly(c);
+    expect(text(c)).not.toContain('was not saved');
+  });
+
+  test('the old rating message goes while the retry saves', async () => {
+    const retry = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 114 }),
+      'POST /api/confidence/7': [() => reply(500, {}), () => retry.promise],
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Your confidence rating was not saved.');
+
+    await click(button(c, 'High'));
+    expect(text(c)).not.toContain('was not saved');
+
+    retry.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(text(c)).toContain('Confidence recorded ✓');
+  });
+
   test("a rating that saves after the topic has changed leaves the new topic's total alone", async () => {
     const rating = deferred();
     serve({
@@ -543,6 +618,55 @@ describe('flagging a question', () => {
     await click(button(find(c, '.study-flag-form'), 'Cancel'));
     await click(button(c, '⚑ Flag an issue'));
     expect(text(c)).not.toContain('Your report was not sent.');
+  });
+
+  async function flagFails(c) {
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), 'Typo in the question.');
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(text(c)).toContain('Your report was not sent.');
+  }
+
+  test('a flag that failed is not reported on the next question', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 115 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/questions/7/flag': () => reply(500, {}),
+    });
+    const c = await show({ questions: [QUESTION, OTHER_QUESTION] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await flagFails(c);
+
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    await click(button(c, '⚑ Flag an issue'));
+    expect(text(c)).not.toContain('Your report was not sent.');
+  });
+
+  test('a flag that failed is not reported on the first question of a new list', async () => {
+    serve({ 'POST /api/questions/7/flag': () => reply(500, {}) });
+    const c = await show();
+    await flagFails(c);
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await click(button(c, '⚑ Flag an issue'));
+    expect(text(c)).not.toContain('Your report was not sent.');
+  });
+
+  test('the old flag message goes while the retry sends', async () => {
+    const retry = deferred();
+    serve({ 'POST /api/questions/7/flag': [() => reply(500, {}), () => retry.promise] });
+    const c = await show();
+    await flagFails(c);
+
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(button(find(c, '.study-flag-form'), 'Submitting…')).not.toBeNull();
+    expect(text(c)).not.toContain('Your report was not sent.');
+
+    retry.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true }) });
+    await settle();
+    expect(text(c)).toContain('Flagged — thanks for the report.');
   });
 });
 
@@ -616,5 +740,53 @@ describe('admin validity tools', () => {
     await click(button(c, 'Apply Answer'));
     expect(text(c)).toContain('Answer updated ✓');
     expect(text(c)).not.toContain('was not updated');
+  });
+
+  test('a validity check that failed is not reported on the first question of a new list', async () => {
+    serve({ 'POST /api/admin/check-validity/7': () => reply(500, {}) });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('The validity check did not finish.');
+
+    await view.rerender(<QuestionsList {...props({ isAdmin: true, questions: [OTHER_QUESTION] })} />);
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    expect(text(c)).not.toContain('The validity check did not finish.');
+  });
+
+  test('a validity check that failed is not reported on the next question', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 116 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/admin/check-validity/7': () => reply(500, {}),
+    });
+    const c = await show({ isAdmin: true, questions: [QUESTION, OTHER_QUESTION] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('The validity check did not finish.');
+
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    expect(text(c)).not.toContain('The validity check did not finish.');
+  });
+
+  test('the old validity message goes while the check runs again', async () => {
+    const again = deferred();
+    serve({ 'POST /api/admin/check-validity/7': [() => reply(500, {}), () => again.promise] });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('The validity check did not finish.');
+
+    await click(button(c, '⟳ Check Validity'));
+    expect(button(c, 'Checking…')).not.toBeNull();
+    expect(text(c)).not.toContain('The validity check did not finish.');
+
+    again.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ Answer_validity: 95, Explanation: 'Mostly right.', Correct_answer: '443', deleted: false }),
+    });
+    await settle();
+    expect(text(c)).toContain('✓ Passed');
   });
 });

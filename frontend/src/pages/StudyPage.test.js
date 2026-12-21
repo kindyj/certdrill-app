@@ -1,7 +1,7 @@
 import React from 'react';
 import Study from './StudyPage';
 import {
-  render, click, changeValue, button, find, selectHolding, text, reply, networkError,
+  render, settle, click, changeValue, button, find, selectHolding, text, reply, deferred, networkError,
 } from '../testing/dom.testutil';
 
 const mockAuthFetch = jest.fn();
@@ -77,6 +77,22 @@ test('a goal reset the server rejects keeps the goal and says so; the retry can 
   await click(button(c, 'Reset'));
   expect(text(c)).not.toContain('Goal: 2027-03-01');
   expect(text(c)).not.toContain('was not reset');
+  expect(text(c)).toContain('Set exam goal date');
+});
+
+test('the old goal message goes while the reset is retried', async () => {
+  const retry = deferred();
+  serve({ 'DELETE /api/goal/3': [() => reply(500, {}), () => retry.promise] });
+  const c = await show();
+  await click(button(c, 'Reset'));
+  expect(text(c)).toContain('The goal was not reset.');
+
+  await click(button(c, 'Reset'));
+  expect(text(c)).toContain('Goal: 2027-03-01');
+  expect(text(c)).not.toContain('The goal was not reset.');
+
+  retry.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Goal deleted successfully.' }) });
+  await settle();
   expect(text(c)).toContain('Set exam goal date');
 });
 
