@@ -8,6 +8,18 @@ module.exports = (pool) => {
   const router = express.Router();
   const isKnownTimeZone = makeTimeZoneCheck(pool);
 
+  // The caller's `plan` for GET /api/me: 'subscribed' while isSubscribed() holds,
+  // else 'free', and null when the lookup fails. That failure is handled here on
+  // its own, so the roles and generationPaused that drive the UI still arrive.
+  // Gate paid features on isSubscribed() itself, never on this field.
+  const planOf = (userId) => isSubscribed(pool, userId).then(
+    (subscribed) => (subscribed ? 'subscribed' : 'free'),
+    () => {
+      console.error('[me] plan lookup failed; answering plan: null');
+      return null;
+    },
+  );
+
   // GET /api/me — returns the authenticated caller's roles, plus whether new
   // question generation is currently paused. RolesContext already fetches this on
   // every authenticated load, so it is the cheapest way for the UI to stop
@@ -17,21 +29,21 @@ module.exports = (pool) => {
   // `timeZone` is the zone saved on the user (null if none), so the client saves
   // the browser's zone only when it differs.
   //
-  // `plan` is 'subscribed' while isSubscribed() holds for the caller, else 'free'.
-  // Roles are reported separately and do not change it.
+  // `plan` comes from planOf above. Roles are reported separately and do not
+  // change it.
   router.get('/me', async (req, res) => {
     try {
       const userId = await resolveUser(req, pool);
-      const [rolesResult, userResult, subscribed] = await Promise.all([
+      const [rolesResult, userResult, plan] = await Promise.all([
         pool.query('SELECT role FROM user_roles WHERE user_id = $1', [userId]),
         pool.query('SELECT time_zone FROM users WHERE id = $1', [userId]),
-        isSubscribed(pool, userId),
+        planOf(userId),
       ]);
       res.json({
         roles: rolesResult.rows.map(r => r.role),
         generationPaused: isGenerationPaused(),
         timeZone: userResult.rows[0].time_zone,
-        plan: subscribed ? 'subscribed' : 'free',
+        plan,
       });
     } catch (err) {
       console.error('[me] error:', err.message);
