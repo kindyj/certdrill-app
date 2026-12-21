@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { settleWrite } from '../../api/settleWrite';
 
 function FreeTextAnswerForm({ correctAnswer, onDone, disabled }) {
   const { authFetch } = useAuthFetch();
@@ -25,21 +26,25 @@ function FreeTextAnswerForm({ correctAnswer, onDone, disabled }) {
       if (!payload.text1 || !payload.text2) throw new Error('Both text fields are required.');
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 15000);
-      const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/compute-similarity`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
+      const outcome = await settleWrite(
+        authFetch(`${process.env.REACT_APP_API_URL}/api/compute-similarity`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        }),
+        'Your answer could not be checked.'
+      );
       clearTimeout(timeoutId);
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      setResult(data.similarity);
-      onDone(data.similarity);
+      if (!outcome.ok) {
+        setError(outcome.message);
+        return;
+      }
+      setResult(outcome.data.similarity);
+      onDone(outcome.data.similarity);
     } catch (err) {
       console.error('Error computing similarity:', err);
-      if (err.name === 'AbortError') setError('Request timed out. Please try again.');
-      else if (err.message) setError(err.message);
+      if (err.message) setError(err.message);
       else setError('An unexpected error occurred.');
     } finally {
       setLoading(false);

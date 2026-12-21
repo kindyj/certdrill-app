@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { settleWrite } from '../../api/settleWrite';
 
 const ROLES = ['admin', 'beta_tester'];
 
@@ -9,6 +10,7 @@ export default function UsersTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [toggling, setToggling] = useState({});
+  const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
     authFetch(`${process.env.REACT_APP_API_URL}/api/admin/users`)
@@ -20,23 +22,25 @@ export default function UsersTab() {
   const toggleRole = async (userId, role, hasRole) => {
     const key = `${userId}-${role}`;
     setToggling(prev => ({ ...prev, [key]: true }));
-    try {
-      const method = hasRole ? 'DELETE' : 'POST';
-      const res = await authFetch(
+    setActionError(null);
+    const method = hasRole ? 'DELETE' : 'POST';
+    const result = await settleWrite(
+      authFetch(
         `${process.env.REACT_APP_API_URL}/api/admin/users/${userId}/roles/${role}`,
         { method }
-      );
-      if (!res.ok) throw new Error(`Server returned ${res.status}`);
-      setUsers(prev => prev.map(u => {
-        if (u.id !== userId) return u;
-        const roles = hasRole ? u.roles.filter(r => r !== role) : [...u.roles, role];
-        return { ...u, roles };
-      }));
-    } catch (err) {
-      console.error('Failed to toggle role:', err);
-    } finally {
-      setToggling(prev => ({ ...prev, [key]: false }));
+      ),
+      'The role change was not saved.'
+    );
+    setToggling(prev => ({ ...prev, [key]: false }));
+    if (!result.ok) {
+      setActionError(result.message);
+      return;
     }
+    setUsers(prev => prev.map(u => {
+      if (u.id !== userId) return u;
+      const roles = hasRole ? u.roles.filter(r => r !== role) : [...u.roles, role];
+      return { ...u, roles };
+    }));
   };
 
   if (loading) return <p className="costs-loading">Loading users…</p>;
@@ -46,6 +50,7 @@ export default function UsersTab() {
     <div>
       <div className="costs-section">
         <p className="costs-section-title">Users ({users.length})</p>
+        {actionError && <p className="costs-error" role="alert">{actionError}</p>}
         <div className="costs-table-wrapper">
           <table className="costs-table">
             <thead>

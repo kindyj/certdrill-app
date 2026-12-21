@@ -1,0 +1,1013 @@
+import React, { act } from 'react';
+import QuestionsList from './QuestionsList';
+import {
+  render, settle, click, changeValue, button, find, text, alerts, reply, deferred, networkError,
+} from '../../testing/dom.testutil';
+
+const mockAuthFetch = jest.fn();
+jest.mock('../../hooks/useAuthFetch', () => ({
+  useAuthFetch: () => ({ authFetch: mockAuthFetch }),
+}));
+jest.mock('../../context/RolesContext', () => ({
+  useRoles: () => ({ generationPaused: false, isAdmin: false }),
+}));
+
+const QUESTION = {
+  id: 7,
+  topic_id: 3,
+  question_text: 'Which port does HTTPS use by default?',
+  correct_answer: '443',
+  options: ['443', '80', '22', '25'],
+  explanation: 'HTTPS listens on port 443.',
+  incorrect_explanations: [],
+  key_terms: [],
+  youtube_link: 'https://www.youtube.com/watch?v=abc',
+  last_confidence: 1,
+  last_answered_at: '1970-01-01T00:00:00Z',
+};
+
+const OTHER_QUESTION = { ...QUESTION, id: 8, question_text: 'Which port does SSH use by default?', correct_answer: '22' };
+
+const READS = {
+  'GET /api/questions/3': () => reply(200, [QUESTION]),
+};
+// Further Learning's reads, for both questions.
+for (const id of [7, 8]) {
+  READS[`GET /api/video-ratings/${id}`] = () => reply(200, { short: { score: 0, userVote: null }, top: { score: 0, userVote: null } });
+  READS[`GET /api/comments/${id}`] = () => reply(200, { comments: [], viewer_user_id: 1 });
+  READS[`GET /api/resource-completions/${id}`] = () => reply(200, { completions: [] });
+}
+
+let unexpected;
+let calls;
+
+// Answers each request from `writes` (or the reads above). A handler may be a list, used
+// one reply per call, so a test can fail a request and then let the retry succeed. A
+// handler is given the request's options.
+function serve(writes = {}) {
+  const queues = Object.fromEntries(Object.entries(writes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
+  mockAuthFetch.mockImplementation((url, options = {}) => {
+    const key = `${options.method || 'GET'} ${url.replace(/^.*?(\/api\/)/, '$1')}`;
+    calls.push({ key, options, body: options.body ? JSON.parse(options.body) : undefined });
+    const handler = queues[key];
+    if (Array.isArray(handler)) {
+      if (handler.length === 0) throw new Error(`no reply left for ${key}`);
+      return handler.shift()(options);
+    }
+    if (handler) return handler(options);
+    if (READS[key]) return READS[key]();
+    unexpected.push(key);
+    return networkError();
+  });
+}
+
+function props(overrides = {}) {
+  return {
+    questions: [QUESTION],
+    selectedTopic: '3',
+    selectedDomain: '1',
+    isRandomMode: false,
+    onGenerateQuestion: jest.fn(),
+    generatingQuestion: false,
+    isAdmin: false,
+    onBatchGenerate: jest.fn(),
+    batchGenerating: false,
+    batchProgress: 0,
+    goalPace: null,
+    questionsLoading: false,
+    ...overrides,
+  };
+}
+
+let view;
+
+// StudyPage mounts the list with no questions and passes them in once they load; the
+// list clears its question when the domain is first set, so render in that order.
+async function show(overrides) {
+  view = await render(<QuestionsList {...props({ ...overrides, questions: [] })} />);
+  await view.rerender(<QuestionsList {...props(overrides)} />);
+  return view.container;
+}
+
+async function chooseAnswer(container, option) {
+  await click(button(container, 'Skip'));
+  await click(find(container, `input[type="radio"][value="${option}"]`));
+}
+
+function isRevealed(container) {
+  return find(container, '.study-answer-reveal') !== null;
+}
+
+function radio(container, option) {
+  return find(container, `input[type="radio"][value="${option}"]`);
+}
+
+function count(key) {
+  return calls.filter((call) => call.key === key).length;
+}
+
+function sent(key) {
+  return calls.filter((call) => call.key === key);
+}
+
+const JSON_BODY = { 'Content-Type': 'application/json' };
+
+// A save the server never answers: it ends only when the request is aborted.
+function untilAborted(options) {
+  return new Promise((resolve, reject) => {
+    options.signal?.addEventListener('abort', () => {
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      reject(err);
+    });
+  });
+}
+
+// settle() waits on a timer, which never fires while timers are faked. This lets pending
+// promises, and the updates they cause, finish without one.
+async function flushPromises() {
+  await act(async () => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  });
+}
+
+async function clickNow(element) {
+  await act(async () => {
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+  await flushPromises();
+}
+
+// Study Everything: every question in the list has been answered before, so the card
+// offers Load More Questions.
+const ANSWERED = { ...QUESTION, last_answered_at: '2026-12-01T00:00:00Z' };
+const ANSWERED_OTHER = { ...OTHER_QUESTION, last_answered_at: '2026-12-01T00:00:00Z' };
+
+beforeEach(() => {
+  unexpected = [];
+  calls = [];
+  mockAuthFetch.mockReset();
+  window.alert = jest.fn();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  if (view) view.unmount();
+  view = null;
+  expect(unexpected).toEqual([]);
+});
+
+describe('submitting an answer', () => {
+  test('a 500 is not revealed as answered, says it was not saved, and the retry can succeed', async () => {
+    serve({
+      'POST /api/questions/7': [
+        () => reply(500, { error: 'Database query error' }),
+        () => reply(201, { message: 'Answer submitted successfully.', userAnswerId: 91 }),
+      ],
+    });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    expect(alerts(c)).toEqual([]);
+    const fetchesBefore = count('GET /api/questions/3');
+    await click(button(c, 'Submit Answer'));
+
+    expect(alerts(c)).toEqual(['Your answer was not saved. Please try again.']);
+    expect(find(c, '[role="alert"]').className).toBe('study-save-error');
+    expect(text(c)).not.toContain('Database query error');
+    // The next question is fetched only once the answer is known to be saved.
+    expect(count('GET /api/questions/3')).toBe(fetchesBefore);
+    expect(isRevealed(c)).toBe(false);
+    expect(button(c, 'High')).toBeNull();
+    expect(find(c, '.further-learning')).toBeNull();
+    expect(button(c, 'Submit Answer').disabled).toBe(false);
+
+    await click(button(c, 'Submit Answer'));
+
+    expect(isRevealed(c)).toBe(true);
+    expect(text(c)).not.toContain('was not saved');
+    expect(button(c, 'High')).not.toBeNull();
+    const answerPosts = calls.filter((call) => call.key === 'POST /api/questions/7');
+    expect(answerPosts).toHaveLength(2);
+    expect(answerPosts[1].body).toEqual({ answer: '443', correct_answer: '443', is_correct: true });
+    expect(answerPosts[1].options.headers).toEqual(JSON_BODY);
+    expect(count('GET /api/questions/3')).toBe(fetchesBefore + 1);
+  });
+
+  test('a 429 shows the server text that says when to try again', async () => {
+    serve({ 'POST /api/questions/7': () => reply(429, { error: 'Too many requests. Please try again in about 4 minutes.' }) });
+    const c = await show();
+    await chooseAnswer(c, '80');
+    await click(button(c, 'Submit Answer'));
+
+    expect(text(c)).toContain('Your answer was not saved. Too many requests. Please try again in about 4 minutes.');
+    expect(isRevealed(c)).toBe(false);
+    expect(button(c, 'Submit Answer')).not.toBeNull();
+  });
+
+  test('a request that gets no response is not revealed as answered', async () => {
+    serve({ 'POST /api/questions/7': () => networkError() });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    expect(text(c)).toContain('Your answer was not saved. Please try again.');
+    expect(isRevealed(c)).toBe(false);
+    expect(button(c, 'High')).toBeNull();
+    expect(button(c, 'Submit Answer')).not.toBeNull();
+  });
+
+  test('while the answer is saving, the button says so and the options and typed answer are locked', async () => {
+    const pending = deferred();
+    serve({ 'POST /api/questions/7': () => pending.promise });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    expect(button(c, 'Saving…').disabled).toBe(true);
+    for (const option of QUESTION.options) {
+      expect(radio(c, option).disabled).toBe(true);
+    }
+    expect(find(c, '.study-answer-input').disabled).toBe(true);
+
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 92 }) });
+    await settle();
+    expect(isRevealed(c)).toBe(true);
+  });
+
+  test('the old message goes while the retry saves', async () => {
+    const retry = deferred();
+    serve({ 'POST /api/questions/7': [() => reply(500, {}), () => retry.promise] });
+    const c = await show();
+    await chooseAnswer(c, '80');
+    await click(button(c, 'Submit Answer'));
+    expect(text(c)).toContain('Your answer was not saved.');
+
+    await click(button(c, 'Submit Answer'));
+    expect(button(c, 'Saving…')).not.toBeNull();
+    expect(text(c)).not.toContain('was not saved');
+
+    retry.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 98 }) });
+    await settle();
+    expect(isRevealed(c)).toBe(true);
+  });
+
+  test('a save that gets no reply within 15 seconds says it timed out, and the retry can succeed', async () => {
+    serve({
+      'POST /api/questions/7': [(options) => untilAborted(options), () => reply(201, { userAnswerId: 97 })],
+    });
+    const c = await show();
+    await chooseAnswer(c, '443');
+
+    jest.useFakeTimers();
+    await clickNow(button(c, 'Submit Answer'));
+    await act(async () => { jest.advanceTimersByTime(14999); });
+    await flushPromises();
+    expect(button(c, 'Saving…')).not.toBeNull();
+
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await flushPromises();
+    expect(text(c)).toContain('Your answer was not saved. The request timed out. Please try again.');
+    expect(isRevealed(c)).toBe(false);
+    expect(button(c, 'Submit Answer').disabled).toBe(false);
+    expect(radio(c, '443').disabled).toBe(false);
+
+    await clickNow(button(c, 'Submit Answer'));
+    expect(isRevealed(c)).toBe(true);
+    // A request that has finished is not aborted when its 15 seconds run out.
+    await act(async () => { jest.advanceTimersByTime(15000); });
+    const answerPosts = calls.filter((call) => call.key === 'POST /api/questions/7');
+    expect(answerPosts).toHaveLength(2);
+    expect(answerPosts[1].options.signal.aborted).toBe(false);
+  });
+
+  test('after a save, Next Question serves the question fetched once the answer was recorded', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 99 }),
+      // Skip fetches a next question before the answer is recorded; the save fetches again.
+      'GET /api/questions/3': [() => reply(200, [QUESTION]), () => reply(200, [OTHER_QUESTION])],
+    });
+    const c = await show();
+    await chooseAnswer(c, '80');
+    await click(button(c, 'Submit Answer'));
+    expect(count('GET /api/questions/3')).toBe(2);
+
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+  });
+
+  test('a saved right answer is shown as right, with confidence buttons', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 108 }) });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    expect(isRevealed(c)).toBe(true);
+    expect(text(c)).toContain('Correct!');
+    expect(button(c, 'High')).not.toBeNull();
+    expect(find(c, '.further-learning')).not.toBeNull();
+  });
+
+  test('a saved wrong answer is shown as wrong, with no confidence buttons', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 109 }) });
+    const c = await show();
+    await chooseAnswer(c, '80');
+    await click(button(c, 'Submit Answer'));
+
+    expect(isRevealed(c)).toBe(true);
+    expect(radio(c, '80').closest('label').className).toContain('incorrect');
+    expect(text(c)).not.toContain('Correct!');
+    expect(button(c, 'High')).toBeNull();
+    expect(calls.find((call) => call.key === 'POST /api/questions/7').body)
+      .toEqual({ answer: '80', correct_answer: '443', is_correct: false });
+  });
+
+  test('answering the last unanswered question offers to generate a new one', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 100 }) });
+    const c = await show();
+    expect(text(c)).not.toContain('Generate New Question');
+
+    await chooseAnswer(c, '80');
+    await click(button(c, 'Submit Answer'));
+    expect(text(c)).toContain('Generate New Question');
+  });
+
+  test('a save that finishes after another question is shown does not reveal that question, and that question can be answered', async () => {
+    const pending = deferred();
+    serve({ 'POST /api/questions/7': () => pending.promise });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    expect(text(c)).toContain('Which port does SSH use by default?');
+
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 93 }) });
+    await settle();
+    expect(isRevealed(c)).toBe(false);
+    expect(button(c, 'High')).toBeNull();
+
+    await click(button(c, 'Skip'));
+    expect(button(c, 'Submit Answer')).not.toBeNull();
+    expect(radio(c, '22').disabled).toBe(false);
+  });
+
+  test('a save that fails after the list changes is not reported on the new question', async () => {
+    const pending = deferred();
+    serve({ 'POST /api/questions/7': () => pending.promise });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await click(button(c, 'Skip'));
+
+    pending.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: 'Database query error' }) });
+    await settle();
+    expect(text(c)).not.toContain('was not saved');
+    expect(button(c, 'Submit Answer')).not.toBeNull();
+  });
+
+  test("a failed save's message does not follow the learner to the next topic", async () => {
+    serve({ 'POST /api/questions/7': () => reply(500, {}) });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(text(c)).toContain('Your answer was not saved.');
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await click(button(c, 'Skip'));
+    expect(text(c)).not.toContain('was not saved');
+  });
+
+  test('a late save for the last question leaves the next question saving', async () => {
+    const first = deferred();
+    const second = deferred();
+    serve({ 'POST /api/questions/7': () => first.promise, 'POST /api/questions/8': () => second.promise });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await chooseAnswer(c, '22');
+    await click(button(c, 'Submit Answer'));
+    expect(button(c, 'Saving…').disabled).toBe(true);
+
+    first.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 117 }) });
+    await settle();
+    expect(button(c, 'Saving…').disabled).toBe(true);
+    expect(radio(c, '22').disabled).toBe(true);
+    expect(isRevealed(c)).toBe(false);
+
+    second.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 118 }) });
+    await settle();
+    expect(isRevealed(c)).toBe(true);
+    expect(text(c)).toContain('Correct!');
+  });
+
+  test('answering every question of a longer list, one after the other, offers to generate a new one', async () => {
+    const second = { ...OTHER_QUESTION, last_confidence: 2 };
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 119 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 120 }),
+      'GET /api/questions/3': () => reply(200, [second]),
+      'POST /api/confidence/8': () => reply(200, { message: 'Confidence level recorded successfully' }),
+    });
+    const c = await show({ questions: [QUESTION, second] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(text(c)).not.toContain('Generate New Question');
+
+    await click(button(c, 'Next Question →'));
+    await chooseAnswer(c, '22');
+    await click(button(c, 'Submit Answer'));
+    expect(sent('POST /api/questions/8')[0].body).toEqual({ answer: '22', correct_answer: '22', is_correct: true });
+    expect(text(c)).toContain('Correct!');
+    expect(text(c)).toContain('Generate New Question');
+
+    // The rating is for the question on the card, and replaces that question's last rating in the total.
+    expect(find(c, '.study-stats-bar').textContent).toContain('3 / 6');
+    await click(button(c, 'High'));
+    expect(sent('POST /api/confidence/8')[0].body).toEqual({ userAnswerId: 120, confidence: 3 });
+    expect(find(c, '.study-stats-bar').textContent).toContain('4 / 6');
+  });
+
+  test('a save that finishes after the domain is changed does nothing more', async () => {
+    const pending = deferred();
+    serve({ 'POST /api/questions/7': () => pending.promise });
+    const list = [QUESTION];
+    const c = await show({ questions: list });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    const fetchesBefore = count('GET /api/questions/3');
+
+    await view.rerender(<QuestionsList {...props({ questions: list, selectedDomain: '2' })} />);
+    expect(text(c)).toContain('No questions yet for this topic.');
+
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 107 }) });
+    await settle();
+    expect(count('GET /api/questions/3')).toBe(fetchesBefore);
+    expect(text(c)).toContain('No questions yet for this topic.');
+  });
+});
+
+describe('Study Everything', () => {
+  test('Load More during a save: the late save is dropped and the new question can be answered', async () => {
+    const pending = deferred();
+    serve({
+      'POST /api/questions/7': () => pending.promise,
+      'GET /api/questions/random': () => reply(200, [ANSWERED_OTHER]),
+    });
+    const c = await show({ isRandomMode: true, questions: [ANSWERED] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(button(c, 'Saving…')).not.toBeNull();
+
+    await click(button(c, 'Load More Questions'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 101 }) });
+    await settle();
+    expect(isRevealed(c)).toBe(false);
+
+    await click(button(c, 'Skip'));
+    expect(button(c, 'Submit Answer')).not.toBeNull();
+    expect(radio(c, '22').disabled).toBe(false);
+  });
+
+  test('Load More during a save that brings back the same question: the late save does not reveal it', async () => {
+    const pending = deferred();
+    serve({
+      'POST /api/questions/7': () => pending.promise,
+      'GET /api/questions/random': () => reply(200, [ANSWERED]),
+    });
+    const c = await show({ isRandomMode: true, questions: [ANSWERED] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+
+    await click(button(c, 'Load More Questions'));
+    expect(text(c)).toContain('Which port does HTTPS use by default?');
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 102 }) });
+    await settle();
+
+    expect(isRevealed(c)).toBe(false);
+    expect(text(c)).not.toContain('Correct!');
+  });
+
+  test('a save that fails after Load More is not reported on the new question', async () => {
+    const pending = deferred();
+    serve({
+      'POST /api/questions/7': () => pending.promise,
+      'GET /api/questions/random': () => reply(200, [ANSWERED_OTHER]),
+    });
+    const c = await show({ isRandomMode: true, questions: [ANSWERED] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Load More Questions'));
+    await click(button(c, 'Skip'));
+
+    pending.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: 'Database query error' }) });
+    await settle();
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    expect(text(c)).not.toContain('was not saved');
+    expect(button(c, 'Submit Answer')).not.toBeNull();
+  });
+
+  test('a save that finishes after Load More is not aborted when its 15 seconds run out', async () => {
+    const pending = deferred();
+    serve({
+      'POST /api/questions/7': () => pending.promise,
+      'GET /api/questions/random': () => reply(200, [ANSWERED_OTHER]),
+    });
+    const c = await show({ isRandomMode: true, questions: [ANSWERED] });
+    await chooseAnswer(c, '443');
+
+    jest.useFakeTimers();
+    await clickNow(button(c, 'Submit Answer'));
+    await clickNow(button(c, 'Load More Questions'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 121 }) });
+    await flushPromises();
+    await act(async () => { jest.advanceTimersByTime(15000); });
+    expect(sent('POST /api/questions/7')[0].options.signal.aborted).toBe(false);
+    expect(isRevealed(c)).toBe(false);
+  });
+
+  test("a failed save's message does not follow Load More", async () => {
+    serve({
+      'POST /api/questions/7': () => reply(500, {}),
+      'GET /api/questions/random': () => reply(200, [ANSWERED_OTHER]),
+    });
+    const c = await show({ isRandomMode: true, questions: [ANSWERED] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(text(c)).toContain('Your answer was not saved.');
+
+    await click(button(c, 'Load More Questions'));
+    await click(button(c, 'Skip'));
+    expect(text(c)).not.toContain('was not saved');
+  });
+});
+
+describe('rating confidence', () => {
+  async function answerCorrectly(c) {
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+  }
+
+  test('a rating the server rejects is not shown as recorded, and the retry can succeed', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 94 }),
+      'POST /api/confidence/7': [
+        () => reply(500, { error: 'Database query error' }),
+        () => reply(200, { message: 'Confidence level recorded successfully' }),
+      ],
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+
+    expect(calls.find((call) => call.key === 'POST /api/confidence/7').body).toEqual({ userAnswerId: 94, confidence: 3 });
+    expect(sent('POST /api/confidence/7')[0].options.headers).toEqual(JSON_BODY);
+    expect(alerts(c)).toEqual(['Your confidence rating was not saved. Please try again.']);
+    expect(find(c, '[role="alert"]').className).toBe('study-save-error');
+    expect(text(c)).not.toContain('Confidence recorded');
+    expect(button(c, 'High')).not.toBeNull();
+    expect(find(c, '.study-stats-bar').textContent).toContain('1 / 3');
+
+    await click(button(c, 'High'));
+
+    expect(text(c)).toContain('Confidence recorded ✓');
+    expect(text(c)).not.toContain('was not saved');
+    expect(find(c, '.study-stats-bar').textContent).toContain('3 / 3');
+  });
+
+  test('a rating that gets no response is not shown as recorded', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 95 }),
+      'POST /api/confidence/7': () => networkError(),
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'Low'));
+
+    expect(text(c)).toContain('Your confidence rating was not saved. Please try again.');
+    expect(calls.find((call) => call.key === 'POST /api/confidence/7').body).toEqual({ userAnswerId: 95, confidence: 1 });
+    expect(text(c)).not.toContain('Confidence recorded');
+  });
+
+  test('a Medium rating is sent and counted as Medium, also when the saved answer came back without an id', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201),
+      'POST /api/confidence/7': () => reply(200, { message: 'Confidence level recorded successfully' }),
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'Medium'));
+
+    expect(sent('POST /api/confidence/7')[0].body).toEqual({ userAnswerId: null, confidence: 2 });
+    expect(text(c)).toContain('Confidence recorded ✓');
+    expect(find(c, '.study-stats-bar').textContent).toContain('2 / 3');
+  });
+
+  test('two quick ratings, the first rejected and the second saved: shown as recorded, with no message', async () => {
+    const first = deferred();
+    const second = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 122 }),
+      'POST /api/confidence/7': [() => first.promise, () => second.promise],
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    await click(button(c, 'High'));
+
+    first.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    await settle();
+    expect(alerts(c)).toEqual(['Your confidence rating was not saved. Please try again.']);
+
+    second.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(text(c)).toContain('Confidence recorded ✓');
+    expect(alerts(c)).toEqual([]);
+    expect(find(c, '.study-stats-bar').textContent).toContain('3 / 3');
+  });
+
+  // The learner rates, then moves to the next question before the rating's reply arrives.
+  async function rateThenMoveOn(rating) {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 103 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 104 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/confidence/7': () => rating.promise,
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    return c;
+  }
+
+  async function answerNextCorrectly(c) {
+    await chooseAnswer(c, '22');
+    await click(button(c, 'Submit Answer'));
+    expect(text(c)).toContain('Correct!');
+  }
+
+  test('a rating that fails after the learner has moved on is not reported on the next question', async () => {
+    const rating = deferred();
+    const c = await rateThenMoveOn(rating);
+
+    rating.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: 'Database query error' }) });
+    await settle();
+    await answerNextCorrectly(c);
+
+    expect(text(c)).not.toContain('was not saved');
+    expect(button(c, 'High')).not.toBeNull();
+  });
+
+  test('a rating that saves after the learner has moved on counts in the total, and the next question still asks for its own', async () => {
+    const rating = deferred();
+    const c = await rateThenMoveOn(rating);
+    expect(find(c, '.study-stats-bar').textContent).toContain('1 / 3');
+
+    rating.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(find(c, '.study-stats-bar').textContent).toContain('3 / 3');
+    await answerNextCorrectly(c);
+
+    expect(text(c)).not.toContain('Confidence recorded');
+    expect(button(c, 'High')).not.toBeNull();
+  });
+
+  test('a rating that failed is not reported on the next question', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 110 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 111 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/confidence/7': () => reply(500, {}),
+    });
+    const c = await show({ questions: [QUESTION, OTHER_QUESTION] });
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Your confidence rating was not saved.');
+
+    await click(button(c, 'Next Question →'));
+    await answerNextCorrectly(c);
+    expect(text(c)).not.toContain('was not saved');
+  });
+
+  test('a rating that failed is not reported on the first question of a new list', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 112 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 113 }),
+      'POST /api/confidence/7': () => reply(500, {}),
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Your confidence rating was not saved.');
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await answerNextCorrectly(c);
+    expect(text(c)).not.toContain('was not saved');
+  });
+
+  test('the old rating message goes while the retry saves', async () => {
+    const retry = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 114 }),
+      'POST /api/confidence/7': [() => reply(500, {}), () => retry.promise],
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Your confidence rating was not saved.');
+
+    await click(button(c, 'High'));
+    expect(text(c)).not.toContain('was not saved');
+
+    retry.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(text(c)).toContain('Confidence recorded ✓');
+  });
+
+  test("a rating that saves after the topic has changed leaves the new topic's total alone", async () => {
+    const rating = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 105 }),
+      'POST /api/confidence/7': () => rating.promise,
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    expect(find(c, '.study-stats-bar').textContent).toContain('1 / 3');
+    rating.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(find(c, '.study-stats-bar').textContent).toContain('1 / 3');
+  });
+});
+
+describe('flagging a question', () => {
+  test('a flag the server rejects says so and keeps the text, and the retry can succeed', async () => {
+    serve({
+      'POST /api/questions/7/flag': [
+        () => reply(500, { error: 'Failed to submit flag.' }),
+        () => reply(201, { ok: true }),
+      ],
+    });
+    const c = await show();
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), '  The answer is out of date. ');
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+
+    expect(sent('POST /api/questions/7/flag')[0].body).toEqual({ message: 'The answer is out of date.' });
+    expect(sent('POST /api/questions/7/flag')[0].options.headers).toEqual(JSON_BODY);
+    expect(alerts(c)).toEqual(['Your report was not sent. Please try again.']);
+    expect(find(c, '[role="alert"]').className).toBe('study-save-error');
+    expect(text(c)).not.toContain('Flagged');
+    expect(find(c, '.study-flag-textarea').value).toBe('  The answer is out of date. ');
+
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(text(c)).toContain('Flagged — thanks for the report.');
+  });
+
+  test('cancelling after a failed flag clears the message', async () => {
+    serve({ 'POST /api/questions/7/flag': () => reply(500, {}) });
+    const c = await show();
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), 'Typo in the question.');
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(text(c)).toContain('Your report was not sent.');
+
+    await click(button(find(c, '.study-flag-form'), 'Cancel'));
+    await click(button(c, '⚑ Flag an issue'));
+    expect(text(c)).not.toContain('Your report was not sent.');
+  });
+
+  async function flagFails(c) {
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), 'Typo in the question.');
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(text(c)).toContain('Your report was not sent.');
+  }
+
+  test('a flag that failed is not reported on the next question', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 115 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/questions/7/flag': () => reply(500, {}),
+    });
+    const c = await show({ questions: [QUESTION, OTHER_QUESTION] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await flagFails(c);
+
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    await click(button(c, '⚑ Flag an issue'));
+    expect(text(c)).not.toContain('Your report was not sent.');
+  });
+
+  test('a flag that failed is not reported on the first question of a new list', async () => {
+    serve({ 'POST /api/questions/7/flag': () => reply(500, {}) });
+    const c = await show();
+    await flagFails(c);
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await click(button(c, '⚑ Flag an issue'));
+    expect(text(c)).not.toContain('Your report was not sent.');
+  });
+
+  test('the old flag message goes while the retry sends', async () => {
+    const retry = deferred();
+    serve({ 'POST /api/questions/7/flag': [() => reply(500, {}), () => retry.promise] });
+    const c = await show();
+    await flagFails(c);
+
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(button(find(c, '.study-flag-form'), 'Submitting…')).not.toBeNull();
+    expect(text(c)).not.toContain('Your report was not sent.');
+
+    retry.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true }) });
+    await settle();
+    expect(text(c)).toContain('Flagged — thanks for the report.');
+  });
+});
+
+describe('fetching YouTube links', () => {
+  test('a fetch the server rejects says so, and does not claim no video exists', async () => {
+    const noVideo = { ...QUESTION, youtube_link: null };
+    serve({
+      'GET /api/questions/3': () => reply(200, [noVideo]),
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 96 }),
+      'POST /api/questions/7/fetch-youtube': () => reply(500, { error: 'Failed to fetch YouTube links' }),
+    });
+    const c = await show({ questions: [noVideo] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Fetch YouTube'));
+
+    expect(window.alert).toHaveBeenCalledWith('YouTube links were not fetched. Please try again.');
+    expect(window.alert).not.toHaveBeenCalledWith('No YouTube video found for this question.');
+    expect(button(c, 'Fetch YouTube')).not.toBeNull();
+  });
+
+  test('a fetch the server accepts with no body says no video was found', async () => {
+    const noVideo = { ...QUESTION, youtube_link: null };
+    serve({
+      'GET /api/questions/3': () => reply(200, [noVideo]),
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 106 }),
+      'POST /api/questions/7/fetch-youtube': () => reply(200),
+    });
+    const c = await show({ questions: [noVideo] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Fetch YouTube'));
+
+    expect(window.alert).toHaveBeenCalledTimes(1);
+    expect(window.alert).toHaveBeenCalledWith('No YouTube video found for this question.');
+  });
+});
+
+describe('fetching YouTube links: a video is found', () => {
+  test('the video goes on the card, with no alert and no button to fetch again', async () => {
+    const noVideo = { ...QUESTION, youtube_link: null };
+    serve({
+      'GET /api/questions/3': () => reply(200, [noVideo]),
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 123 }),
+      'POST /api/questions/7/fetch-youtube': () => reply(200, {
+        youtube_link: 'https://www.youtube.com/watch?v=found', short_youtube_video: 'https://www.youtube.com/watch?v=brief',
+      }),
+    });
+    const c = await show({ questions: [noVideo] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(find(c, 'iframe[title="YouTube video"]')).toBeNull();
+    await click(button(c, 'Fetch YouTube'));
+
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(button(c, 'Fetch YouTube')).toBeNull();
+    expect(find(c, 'iframe[title="YouTube video"]').src).toContain('/embed/found');
+    expect(find(c, 'iframe[title="Short YouTube video"]').src).toContain('/embed/brief');
+  });
+});
+
+describe('admin validity tools', () => {
+  test('a validity check the server rejects is not shown as passed', async () => {
+    serve({
+      'POST /api/admin/check-validity/7': () => reply(429, { error: 'Too many requests. Please try again in about 9 minutes.' }),
+    });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+
+    expect(alerts(c)).toEqual(['The validity check did not finish. Too many requests. Please try again in about 9 minutes.']);
+    expect(find(c, '[role="alert"]').className).toBe('study-save-error');
+    expect(text(c)).not.toContain('Passed');
+    expect(text(c)).toContain('Last validated: Never');
+  });
+
+  test('an answer update the server rejects is not shown as updated; the retry puts the stored answer on the card', async () => {
+    serve({
+      'POST /api/admin/check-validity/7': () => reply(200, {
+        Answer_validity: 95, Explanation: 'Mostly right.', Correct_answer: 'TCP 443 ', deleted: false,
+      }),
+      // The server stores the answer trimmed and returns what it stored.
+      'PATCH /api/admin/questions/7/answer': [
+        () => reply(500, { error: 'Failed to update answer.' }),
+        () => reply(200, { ok: true, correct_answer: 'TCP 443' }),
+      ],
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 124 }),
+    });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('✓ Passed');
+
+    await click(button(c, 'Apply Answer'));
+    expect(text(c)).toContain('The answer was not updated. Please try again.');
+    expect(text(c)).not.toContain('Answer updated ✓');
+    expect(button(c, 'Apply Answer')).not.toBeNull();
+
+    await click(button(c, 'Apply Answer'));
+    expect(text(c)).toContain('Answer updated ✓');
+    expect(text(c)).not.toContain('was not updated');
+    const updates = sent('PATCH /api/admin/questions/7/answer');
+    expect(updates).toHaveLength(2);
+    expect(updates[1].body).toEqual({ correct_answer: 'TCP 443 ' });
+    expect(updates[1].options.headers).toEqual(JSON_BODY);
+    // The rest of the check's result and of the card stay; the card now holds the stored answer.
+    expect(text(c)).toContain('Answer validity: 95/100');
+    expect(text(c)).toContain('Which port does HTTPS use by default?');
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(find(c, '.study-answer-reveal-text').textContent).toBe('TCP 443');
+    expect(sent('POST /api/questions/7')[0].body).toEqual({ answer: '443', correct_answer: 'TCP 443', is_correct: false });
+  });
+
+  test('a validity check that gets no reply within 160 seconds says it timed out', async () => {
+    serve({ 'POST /api/admin/check-validity/7': (options) => untilAborted(options) });
+    const c = await show({ isAdmin: true });
+
+    jest.useFakeTimers();
+    await clickNow(button(c, '⟳ Check Validity'));
+    await act(async () => { jest.advanceTimersByTime(159999); });
+    await flushPromises();
+    expect(button(c, 'Checking…')).not.toBeNull();
+    expect(alerts(c)).toEqual([]);
+
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await flushPromises();
+    expect(alerts(c)).toEqual(['The validity check did not finish. The request timed out. Please try again.']);
+    expect(button(c, '⟳ Check Validity')).not.toBeNull();
+    expect(text(c)).not.toContain('Passed');
+  });
+
+  test('a validity check that failed is not reported on the first question of a new list', async () => {
+    serve({ 'POST /api/admin/check-validity/7': () => reply(500, {}) });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('The validity check did not finish.');
+
+    await view.rerender(<QuestionsList {...props({ isAdmin: true, questions: [OTHER_QUESTION] })} />);
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    expect(text(c)).not.toContain('The validity check did not finish.');
+  });
+
+  test('a validity check that failed is not reported on the next question', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 116 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/admin/check-validity/7': () => reply(500, {}),
+    });
+    const c = await show({ isAdmin: true, questions: [QUESTION, OTHER_QUESTION] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('The validity check did not finish.');
+
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    expect(text(c)).not.toContain('The validity check did not finish.');
+  });
+
+  test('the old validity message goes while the check runs again', async () => {
+    const again = deferred();
+    serve({ 'POST /api/admin/check-validity/7': [() => reply(500, {}), () => again.promise] });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+    expect(text(c)).toContain('The validity check did not finish.');
+
+    await click(button(c, '⟳ Check Validity'));
+    expect(button(c, 'Checking…')).not.toBeNull();
+    expect(text(c)).not.toContain('The validity check did not finish.');
+
+    again.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ Answer_validity: 95, Explanation: 'Mostly right.', Correct_answer: '443', deleted: false }),
+    });
+    await settle();
+    expect(text(c)).toContain('✓ Passed');
+  });
+});
