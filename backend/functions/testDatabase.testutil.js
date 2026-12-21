@@ -51,6 +51,9 @@ async function withRolledBackTransaction(fn) {
             if (statement === 'ROLLBACK') return client.query('ROLLBACK TO SAVEPOINT route_transaction');
             return client.query(text, params);
         },
+        // The routes attach an 'error' listener to the client they check out.
+        on: (event, listener) => client.on(event, listener),
+        removeListener: (event, listener) => client.removeListener(event, listener),
         release() {},
     };
     const pool = {

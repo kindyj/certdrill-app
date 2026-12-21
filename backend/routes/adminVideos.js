@@ -1,5 +1,5 @@
 const express = require('express');
-const axios = require('axios');
+const youtubeClient = require('../functions/youtubeClient');
 const adminOnly = require('../middleware/adminOnly');
 const fetchTopYouTubeVideo = require('../functions/callYoutube');
 const fetchTopYouTubeVideoShort = require('../functions/callYoutubeShort');
@@ -127,7 +127,7 @@ module.exports = (pool) => {
       // Batch check embeddability in groups of 50
       for (let i = 0; i < allIds.length; i += 50) {
         const batch = allIds.slice(i, i + 50);
-        const statusRes = await axios.get(
+        const statusRes = await youtubeClient.get(
           `https://www.googleapis.com/youtube/v3/videos?key=${API_KEY}&id=${batch.join(',')}&part=status`
         );
         const embeddableIds = new Set(

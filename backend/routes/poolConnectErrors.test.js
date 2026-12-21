@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { EventEmitter } = require('node:events');
 
 // The two admin routes that check a client out of the pool for a transaction:
 // DELETE /api/questions/:questionId (routes/deleteQuestion.js) and
@@ -57,7 +58,7 @@ async function request(mount, method, path, body) {
 
 // A client whose queries succeed except those matching `failPattern`.
 function fakeClient(failPattern) {
-  const client = {
+  const client = Object.assign(new EventEmitter(), {
     queries: [],
     released: 0,
     query: async (text) => {
@@ -66,7 +67,7 @@ function fakeClient(failPattern) {
       return { rows: [], rowCount: 0 };
     },
     release: () => { client.released += 1; },
-  };
+  });
   return client;
 }
 
@@ -142,4 +143,44 @@ test('POST /admin/topics/merge still validates before acquiring a client', async
 
   assert.equal(res.status, 400);
   assert.equal(connects, 0);
+});
+
+// A route handles an 'error' event on the client it checked out, and removes its
+// listener before releasing the client.
+test('DELETE /questions/:id handles an error event on its client and removes the listener', async () => {
+  const client = fakeClient(null);
+  let sawListener = 0;
+  client.query = async (text) => {
+    client.queries.push(text);
+    if (/DELETE FROM user_answers/.test(text)) {
+      sawListener = client.listenerCount('error');
+      client.emit('error', new Error('connection terminated'));
+    }
+    if (/DELETE FROM questions/.test(text)) return { rows: [{ id: 7 }], rowCount: 1 };
+    return { rows: [], rowCount: 0 };
+  };
+  const res = await withAdminOids(() => deleteQuestion({ connect: async () => client }));
+  assert.equal(sawListener, 1);
+  assert.equal(res.status, 200);
+  assert.equal(client.listenerCount('error'), 0);
+  assert.equal(client.released, 1);
+});
+
+test('POST /admin/topics/merge handles an error event on its client and removes the listener', async () => {
+  const client = fakeClient(null);
+  let sawListener = 0;
+  client.query = async (text) => {
+    client.queries.push(text);
+    sawListener = Math.max(sawListener, client.listenerCount('error'));
+    if (/^SELECT id FROM topics WHERE id/.test(text)) {
+      client.emit('error', new Error('connection terminated'));
+      return { rows: [], rowCount: 0 };
+    }
+    return { rows: [], rowCount: 0 };
+  };
+  const res = await merge({ connect: async () => client }, { sourceId: 1, targetId: 2, resolvedFields: { vendor: 'Cisco' } });
+  assert.equal(sawListener, 1);
+  assert.equal(res.status, 404);
+  assert.equal(client.listenerCount('error'), 0);
+  assert.equal(client.released, 1);
 });
