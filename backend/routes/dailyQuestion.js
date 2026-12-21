@@ -9,11 +9,8 @@ const { scheduledCapStatus, ScheduledCapReachedError, capReachedText, logSchedul
  * Picks a random topic and generates a new question for it.
  * Called by the midnight UTC cron job.
  *
- * Note what a pause means HERE: GET /api/daily-question below serves the newest
- * live question (ORDER BY q.id DESC), so with every generator paused the public
- * homepage keeps showing the same question until generation resumes. That is the
- * expected, visible consequence of the pause — not a bug to "fix" by exempting
- * this cron.
+ * The question it makes joins the bank like any other. GET /api/daily-question
+ * below chooses from the whole bank and does not depend on this job running.
  */
 async function generateTodayQuestion(pool) {
     if (isGenerationPaused()) {
@@ -45,34 +42,55 @@ async function generateTodayQuestion(pool) {
 }
 
 /**
+ * The day's question: one live question from the bank, the same for everyone
+ * all UTC day.
+ *
+ * Each live question in a live topic is ranked by a hash of the date and its id,
+ * and the first in that ranking is the day's question. A question's rank depends
+ * only on the date and its own id, never on which other questions exist, so:
+ *   - withdrawing any other question leaves the day's question in place;
+ *   - withdrawing the day's question moves everyone to the next in the ranking;
+ *   - a question added during the day replaces it only if the new one ranks
+ *     first for that date, which with N questions in the bank is 1 chance in N+1.
+ *     Ruling that out too would need a record of what existed when the day began,
+ *     and `questions` has no creation time.
+ * The topic checked, and named in the response, is the question's own
+ * (`topic_id`), not one that shares it through a subtopic.
+ */
+const DAILY_QUESTION_SQL = `
+    SELECT q.id, q.question_text, q.options, q.correct_answer, q.explanation,
+           q.difficulty, q.importance, q.incorrect_explanations, q.docs_url,
+           t.name AS topic_name, g.name AS group_name, d.name AS domain_name
+    FROM questions q
+    JOIN topics t ON t.id = q.topic_id
+    JOIN groups g ON g.id = t.group_id
+    JOIN domains d ON d.id = g.domain_id
+    WHERE q.deleted_at IS NULL
+      AND t.deleted_at IS NULL
+    ORDER BY sha256(convert_to($1::text || ':' || q.id::text, 'UTF8'))
+    LIMIT 1
+`;
+
+/** The UTC calendar date of `now`, as YYYY-MM-DD. */
+const utcDate = (now) => now.toISOString().slice(0, 10);
+
+/**
  * Registers the public GET /api/daily-question endpoint.
  * MUST be called before app.use('/api', auth) in server.js.
  */
 function setupDailyQuestion(app, pool) {
     app.get('/api/daily-question', async (req, res) => {
         try {
-            const result = await pool.query(`
-                SELECT q.id, q.question_text, q.options, q.correct_answer, q.explanation,
-                       q.difficulty, q.importance, q.incorrect_explanations, q.docs_url,
-                       t.name AS topic_name, g.name AS group_name, d.name AS domain_name
-                FROM questions q
-                JOIN topics t ON t.id = q.topic_id
-                JOIN groups g ON g.id = t.group_id
-                JOIN domains d ON d.id = g.domain_id
-                WHERE q.deleted_at IS NULL   -- issue #61: don't serve a soft-deleted question publicly
-                ORDER BY q.id DESC
-                LIMIT 1
-            `);
+            const result = await pool.query(DAILY_QUESTION_SQL, [utcDate(new Date())]);
             if (result.rows.length === 0) return res.json(null);
             const row = result.rows[0];
             row.options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;
             row.incorrect_explanations = typeof row.incorrect_explanations === 'string'
                 ? JSON.parse(row.incorrect_explanations) : row.incorrect_explanations;
-            // The homepage prints "New question generated every day" beside this.
-            // While the switch is on that is simply untrue, and this is a PUBLIC,
-            // unauthenticated page with no other channel to learn it from.
-            // The promise is made by the scheduled jobs, so a daily cap of 0 (or a
-            // value that does not parse, which reads as 0) breaks it the same way.
+            // True while generation is paused, or the scheduled jobs' daily cap is 0
+            // (or a value that does not parse, which reads as 0). The day's question
+            // comes from the bank either way, so the homepage no longer reads this;
+            // it stays so the response keeps its shape.
             row.generation_paused = isGenerationPaused() || getScheduledDailyCap() === 0;
             return res.json(row);
         } catch (err) {

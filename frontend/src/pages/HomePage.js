@@ -86,13 +86,10 @@ function DailyQuestionSection() {
             <div className="hp-daily-section">
                 <div className="hp-daily-header-row">
                     <span className="hp-daily-badge">Daily Question</span>
-                    {/* `generation_paused` comes from /api/daily-question. While the
-                        kill switch is on, nothing new is being made, so the usual
-                        promise would be a claim this page cannot keep. */}
+                    {/* The server picks one question from the existing bank for each
+                        UTC day; nothing is generated for it. */}
                     <span className="hp-daily-refresh-note">
-                        {dailyQ.generation_paused
-                            ? 'Fresh questions are paused right now'
-                            : '↻ New question generated every day'}
+                        ↻ A new pick from our question bank every day at 00:00 UTC
                     </span>
                 </div>
                 <div className="hp-daily-card">
