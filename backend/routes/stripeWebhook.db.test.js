@@ -26,6 +26,7 @@ const defaultRetrieve = fakeStripe.retrieve;
 const stripeWebhook = require('./stripeWebhook');
 const me = require('./me');
 const { isSubscribed, applyStripeEvent, ENTITLED_STATUSES, SUBSCRIPTION_LOCK_KEY } = require('../functions/stripeSubscriptions');
+const { createStripeWebhookPool } = require('../functions/stripeWebhookPool');
 
 const skip = databaseTestsSkipped();
 
@@ -47,7 +48,7 @@ async function withApp(fn) {
     await withStripeEnv(() => withRolledBackTransaction(async (pool) => {
         await pool.query(FIXTURE);
         const app = express();
-        app.use('/api/stripe/webhook', stripeWebhook(pool));
+        app.use('/api/stripe/webhook', stripeWebhook(() => pool));
         app.use(express.json());
         app.use('/api', (req, _res, next) => { req.auth = { oid: req.headers['x-oid'] }; next(); });
         app.use('/api', me(pool));
@@ -252,6 +253,11 @@ test('a subscription without a user reference, or with references that disagree,
         ['evt_test_garbled', 'not-a-user-id', (sub) => makeEvent('evt_test_garbled', 'customer.subscription.updated', subscriptionPayload(sub))],
         // One past the largest users.id.
         ['evt_test_too_large', '2147483648', (sub) => makeEvent('evt_test_too_large', 'customer.subscription.updated', subscriptionPayload(sub))],
+        // Not users.id values, though a number parser would read them as one.
+        ['evt_test_zero', '0', (sub) => makeEvent('evt_test_zero', 'customer.subscription.updated', subscriptionPayload(sub))],
+        ['evt_test_zero_padded', `0${LEARNER}`, (sub) => makeEvent('evt_test_zero_padded', 'customer.subscription.updated', subscriptionPayload(sub))],
+        // Empty metadata is no reference.
+        ['evt_test_empty', '', (sub) => makeEvent('evt_test_empty', 'customer.subscription.updated', subscriptionPayload(sub))],
     ];
     for (const [eventId, userId, eventFor] of cases) {
         const sub = `sub_${eventId}`;
@@ -308,6 +314,72 @@ test('a stored subscription is not moved to another user, or matched by metadata
     assert.equal(await recorded('evt_test_owner_2'), false);
     assert.equal(await recorded('evt_test_owner_3'), false);
     assert.equal(await plan('dbtest-stripe-other'), 'free');
+}));
+
+// Every combination of: the user already stored for the subscription; the user in its
+// metadata; and, on a checkout event, the session's reference. The expected outcome is the
+// rule as documented in functions/stripeSubscriptions.js, written out again here.
+test('which user an event is applied to, for every combination of stored user, metadata and session reference', { skip }, () => withApp(async ({ send, row, recorded }) => {
+    const A = String(LEARNER);
+    const B = String(OTHER);
+    const INVALID = `0${LEARNER}`;
+    const ABSENT = undefined;
+    const EMPTY = '';
+    const label = (value) => ({ [A]: 'A', [B]: 'B', [INVALID]: 'invalid', [EMPTY]: 'empty' }[value] ?? 'absent');
+
+    const expectedUser = (stored, metadata, session) => {
+        if (metadata === INVALID) return null;
+        const fromMetadata = metadata === A || metadata === B ? metadata : null;
+        const user = fromMetadata ?? stored;
+        if (user === null) return null;
+        if (stored !== null && user !== stored) return null;
+        if (session !== ABSENT && session !== EMPTY && session !== user) return null;
+        return user;
+    };
+
+    let cell = 0;
+    for (const stored of [null, A]) {
+        for (const metadata of [ABSENT, A, B, INVALID, EMPTY]) {
+            for (const session of [ABSENT, A, B, INVALID, EMPTY]) {
+                cell += 1;
+                const name = `stored ${stored === null ? 'none' : 'A'}, metadata ${label(metadata)}, session ${label(session)}`;
+                const sub = `sub_test_cell_${cell}`;
+                if (stored !== null) {
+                    stripeHas(sub, { userId: stored, status: 'active' });
+                    assert.equal((await send(makeEvent(`evt_test_cell_${cell}_stored`, 'customer.subscription.updated', subscriptionPayload(sub)))).status, 200);
+                }
+                stripeHas(sub, { userId: metadata, status: 'past_due' });
+                const eventId = `evt_test_cell_${cell}`;
+                const event = session === ABSENT
+                    ? makeEvent(eventId, 'customer.subscription.updated', subscriptionPayload(sub))
+                    : makeEvent(eventId, 'checkout.session.completed', checkoutSession(sub, session));
+                assert.equal((await send(event)).status, 200, name);
+
+                const expected = expectedUser(stored, metadata, session);
+                const stateAfter = await row(sub);
+                if (expected === null) {
+                    assert.equal(await recorded(eventId), false, `${name}: not applied`);
+                    assert.deepEqual(stateAfter && [stateAfter.user_id, stateAfter.status], stored === null ? undefined : [LEARNER, 'active'], `${name}: unchanged`);
+                } else {
+                    assert.equal(await recorded(eventId), true, `${name}: applied`);
+                    assert.deepEqual([stateAfter.user_id, stateAfter.status], [Number(expected), 'past_due'], name);
+                }
+            }
+        }
+    }
+    assert.equal(cell, 50);
+}));
+
+test('a checkout event whose session reference disagrees with the metadata is not applied, and the subscription\'s other events still are', { skip }, () => withApp(async ({ send, row, recorded }) => {
+    stripeHas('sub_test_cross_check', { userId: LEARNER, status: 'active' });
+    const checkout = await send(makeEvent('evt_test_cross_check_1', 'checkout.session.completed', checkoutSession('sub_test_cross_check', String(OTHER))));
+    assert.equal(checkout.status, 200);
+    assert.equal(await recorded('evt_test_cross_check_1'), false);
+    assert.equal(await row('sub_test_cross_check'), undefined);
+
+    // The same subscription's invoice carries no session reference: the metadata decides.
+    assert.equal((await send(makeEvent('evt_test_cross_check_2', 'invoice.paid', invoiceFor('sub_test_cross_check')))).status, 200);
+    assert.equal((await row('sub_test_cross_check')).user_id, LEARNER);
 }));
 
 test('a subscription whose items end on different dates is stored with the latest end', { skip }, () => withApp(async ({ send, row }) => {
@@ -421,5 +493,130 @@ test('two events for one subscription processed at once store the state fetched 
     } finally {
         await cleanUp();
         await pool.end();
+    }
+});
+
+// The next two tests also need real connections, and commit rows they remove afterwards.
+
+const settle = (promise) => promise.then((value) => ({ value }), (error) => ({ error }));
+const within = (promise, ms, what) => Promise.race([promise, new Promise((_resolve, reject) => {
+    setTimeout(() => reject(new Error(`${what} did not finish within ${ms} ms`)), ms).unref();
+})]);
+
+test('an event that waits on a lock gives up after lock_timeout, writes nothing and releases its connection', { skip, timeout: 60_000 }, async () => {
+    const LOCKED_SUB = 'sub_test_lock_held';
+    const EVENTS = ['evt_test_lock_waits', 'evt_test_lock_redelivered'];
+    const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 4 });
+    const holders = [];
+    const cleanUp = async () => {
+        await pool.query('DELETE FROM stripe_events WHERE id = ANY($1)', [EVENTS]);
+        await pool.query("DELETE FROM stripe_subscriptions WHERE id LIKE 'sub_test_lock_%'");
+    };
+    let fetches = 0;
+    const stripe = { subscriptions: { retrieve: async (id) => { fetches += 1; return makeSubscription(id, { userId: LEARNER }); } } };
+    try {
+        await cleanUp();
+        // One connection holds the subscription's lock; another has claimed an event id and
+        // not committed, as a delivery still in progress would.
+        for (const sql of [
+            ['SELECT pg_advisory_xact_lock($1, hashtext($2))', [SUBSCRIPTION_LOCK_KEY, LOCKED_SUB]],
+            ["INSERT INTO stripe_events (id, type) VALUES ($1, 'invoice.paid')", [EVENTS[1]]],
+        ]) {
+            const holder = await pool.connect();
+            holders.push(holder);
+            await holder.query('BEGIN');
+            await holder.query(...sql);
+        }
+
+        const start = Date.now();
+        const outcomes = await within(Promise.all([
+            settle(applyStripeEvent(pool, stripe, makeEvent(EVENTS[0], 'customer.subscription.updated', subscriptionPayload(LOCKED_SUB)))),
+            settle(applyStripeEvent(pool, stripe, makeEvent(EVENTS[1], 'invoice.paid', invoiceFor('sub_test_lock_other')))),
+        ]), 20_000, 'the waiting events');
+        const elapsed = Date.now() - start;
+
+        for (const outcome of outcomes) assert.equal(outcome.error?.code, '55P03', `lock_not_available: ${outcome.error?.message ?? 'applied'}`);
+        assert.ok(elapsed >= 9_500 && elapsed < 13_000, `gave up after ${elapsed} ms`);
+        assert.equal(fetches, 0, 'neither event reached the fetch');
+        assert.equal(pool.idleCount, pool.totalCount - holders.length, 'both events released their connections');
+    } finally {
+        for (const holder of holders) {
+            await holder.query('ROLLBACK').catch(() => {});
+            holder.release();
+        }
+        await cleanUp();
+        const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM stripe_events WHERE id = ANY($1)', [EVENTS]);
+        await pool.end();
+        assert.equal(rows[0].n, 0, 'no event id was recorded');
+    }
+});
+
+test('while events wait on Stripe the app\'s own pool stays free, and each event is applied or answered 500', { skip, timeout: 90_000 }, async () => {
+    const LOAD_USER = 910002;
+    const ONE_SUB = 'sub_test_load_one';
+    const SPREAD = Array.from({ length: 6 }, (_, i) => `sub_test_load_spread_${i}`);
+    const spreadIds = SPREAD.map((_, i) => `evt_test_load_spread_${i}`);
+    const oneIds = SPREAD.map((_, i) => `evt_test_load_one_${i}`);
+    // The app's pool and the webhook's, with server.js's numbers.
+    const settings = { connectionString: process.env.TEST_DATABASE_URL, max: 10, idleTimeoutMillis: 600000, connectionTimeoutMillis: 5000 };
+    const appPool = new Pool(settings);
+    const webhookPool = createStripeWebhookPool(settings);
+    const cleanUp = async () => {
+        await appPool.query('DELETE FROM stripe_events WHERE id = ANY($1)', [[...spreadIds, ...oneIds]]);
+        await appPool.query("DELETE FROM stripe_subscriptions WHERE id LIKE 'sub_test_load_%'");
+        await appPool.query('DELETE FROM users WHERE id = $1', [LOAD_USER]);
+    };
+    const app = express();
+    app.use('/api/stripe/webhook', stripeWebhook(() => webhookPool));
+    const server = await listen(app);
+
+    // Delivers `events` at once and, meanwhile, asks the app's pool for a row at each of `probeTimes`.
+    const burst = async (events, probeTimes) => {
+        const deliveries = withStripeEnv(() => Promise.all(events.map((event) => deliver(server.port, event))));
+        const probes = await Promise.all(probeTimes.map((at) => new Promise((resolve) => setTimeout(async () => {
+            const asked = Date.now();
+            const outcome = await settle(appPool.query('SELECT 1 AS ok'));
+            resolve({ at, ms: Date.now() - asked, ok: outcome.value?.rows[0].ok === 1 });
+        }, at))));
+        const answers = await within(deliveries, 40_000, 'the deliveries');
+        for (const { at, ms, ok } of probes) assert.ok(ok && ms < 1_000, `the app's query at ${at} ms took ${ms} ms (ok: ${ok})`);
+        const statuses = answers.map(({ status }) => status);
+        for (const [i, status] of statuses.entries()) {
+            assert.ok(status === 200 || status === 500, `answered ${status}`);
+            const { rowCount } = await appPool.query('SELECT 1 FROM stripe_events WHERE id = $1', [events[i].id]);
+            assert.equal(rowCount, status === 200 ? 1 : 0, `${events[i].id} answered ${status}: recorded only if applied`);
+        }
+        return statuses;
+    };
+
+    try {
+        await cleanUp();
+        await appPool.query("INSERT INTO users (id, azure_oid) VALUES ($1, 'dbtest-stripe-load')", [LOAD_USER]);
+
+        // Events for six subscriptions whose fetch never answers: each one that gets a
+        // webhook connection holds it to the deadline.
+        fakeStripe.retrieve = () => new Promise(() => {});
+        const spread = await burst(
+            SPREAD.map((sub, i) => makeEvent(spreadIds[i], 'customer.subscription.updated', subscriptionPayload(sub))),
+            [50, 2_000, 4_000]);
+        assert.deepEqual(spread, SPREAD.map(() => 500));
+
+        // Six events for one subscription whose fetch takes 3 s: one holds the lock while the
+        // next waits on it, each on a webhook connection.
+        fakeStripe.retrieve = (id) => new Promise((resolve) => setTimeout(() => resolve(makeSubscription(id, { userId: LOAD_USER })), 3_000));
+        const one = await burst(
+            oneIds.map((id) => makeEvent(id, 'invoice.paid', invoiceFor(ONE_SUB))),
+            [50, 2_000, 4_000, 6_000]);
+        assert.ok(one.includes(200), JSON.stringify(one));
+
+        const { rows } = await appPool.query("SELECT id, user_id FROM stripe_subscriptions WHERE id LIKE 'sub_test_load_%'");
+        assert.deepEqual(rows, [{ id: ONE_SUB, user_id: LOAD_USER }]);
+        assert.equal(webhookPool.waitingCount, 0);
+        assert.ok(webhookPool.totalCount <= 2, `the webhook opened ${webhookPool.totalCount} connections`);
+    } finally {
+        fakeStripe.retrieve = defaultRetrieve;
+        await server.close();
+        await cleanUp();
+        await Promise.all([appPool.end(), webhookPool.end()]);
     }
 });

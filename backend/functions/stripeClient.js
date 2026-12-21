@@ -21,21 +21,33 @@ const WEBHOOK_SECRET_ENV = 'STRIPE_WEBHOOK_SECRET';
 // 2025-03-31.basil, for example).
 const STRIPE_API_VERSION = '2026-12-16.endive';
 
-// The longest one request to Stripe may take, and how many times a failed one is retried.
-// The webhook makes its request while it holds a pool client, a lock and an open transaction,
-// so the request is short and not retried; Stripe delivers a failed event again later.
+// How long one request to Stripe may take, and how many times a failed one is retried.
+// The webhook makes its request inside a database transaction, so the request is short and
+// not retried; Stripe delivers a failed event again later.
+//
+// The SDK's fetch HTTP client applies the timeout to the whole request, connecting and
+// reading the answer included, and aborts the request when it runs out. The SDK's default
+// Node client applies it only to inactivity on a connected socket, which is no bound on the
+// whole request. applyStripeEvent (stripeSubscriptions.js) also stops waiting after
+// STRIPE_FETCH_DEADLINE_MS whatever the client does; this makes the abandoned request end too.
 const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_NETWORK_RETRIES = 0;
+
+/** The options every client is built with. */
+function stripeClientOptions() {
+    return {
+        apiVersion: STRIPE_API_VERSION,
+        httpClient: Stripe.createFetchHttpClient(),
+        timeout: REQUEST_TIMEOUT_MS,
+        maxNetworkRetries: MAX_NETWORK_RETRIES,
+    };
+}
 
 /** @returns {Stripe|null} a client for the configured account, or null when no key is set. */
 function stripeClient(env = process.env) {
     const key = env[SECRET_KEY_ENV];
     if (!key) return null;
-    return new Stripe(key, {
-        apiVersion: STRIPE_API_VERSION,
-        timeout: REQUEST_TIMEOUT_MS,
-        maxNetworkRetries: MAX_NETWORK_RETRIES,
-    });
+    return new Stripe(key, stripeClientOptions());
 }
 
 /** @returns {string|null} the webhook signing secret, or null when it is not set. */
@@ -67,6 +79,7 @@ module.exports = {
     SECRET_KEY_ENV,
     WEBHOOK_SECRET_ENV,
     STRIPE_API_VERSION,
+    stripeClientOptions,
     stripeClient,
     webhookSecret,
     constructWebhookEvent,

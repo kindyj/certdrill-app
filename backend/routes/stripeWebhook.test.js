@@ -22,18 +22,20 @@ const {
 const fakeStripe = installFakeStripe();
 const stripeWebhook = require('./stripeWebhook');
 
-// A pool that fails the test if the route touches the database.
+// A pool that fails the test if the route touches the database. `built` counts the calls to
+// the factory the router is given.
 const untouchedPool = () => {
-    const pool = { used: 0 };
+    const pool = { used: 0, built: 0 };
     pool.query = async () => { pool.used += 1; throw new Error('the database must not be used'); };
     pool.connect = async () => { pool.used += 1; throw new Error('the database must not be used'); };
+    pool.factory = () => { pool.built += 1; return pool; };
     return pool;
 };
 
 async function withWebhook(fn) {
     const pool = untouchedPool();
     const app = express();
-    app.use('/api/stripe/webhook', stripeWebhook(pool));
+    app.use('/api/stripe/webhook', stripeWebhook(pool.factory));
     const server = await listen(app);
     try {
         await fn(server.port, pool);
@@ -55,6 +57,7 @@ test('with no Stripe settings the webhook answers 503 and reads nothing', () => 
         assert.deepEqual(res.body, { error: 'Payments are not configured.' });
     }, { STRIPE_SECRET_KEY: undefined, STRIPE_WEBHOOK_SECRET: undefined });
     assert.equal(pool.used, 0);
+    assert.equal(pool.built, 0, 'no database pool is built');
     assert.equal(fakeStripe.constructed.length, clientsBefore, 'no Stripe client is built');
 }));
 
@@ -66,6 +69,7 @@ test('with only one of the two Stripe settings the webhook still answers 503', (
         assert.equal((await deliver(port, handled())).status, 503);
     }, { STRIPE_WEBHOOK_SECRET: undefined });
     assert.equal(pool.used, 0);
+    assert.equal(pool.built, 0);
 }));
 
 test('a correctly signed event is accepted', () => withWebhook(async (port) => {
@@ -93,6 +97,7 @@ test('an event signed with another secret is refused with 400 and reads nothing'
         assert.deepEqual(res.body, { error: 'Invalid signature.' });
     });
     assert.equal(pool.used, 0);
+    assert.equal(pool.built, 0, 'a refused request builds no database pool');
     assert.deepEqual(fakeStripe.retrieved, []);
 }));
 
@@ -114,6 +119,15 @@ test('a request with no signature, or a malformed one, is refused with 400', () 
         assert.equal((await deliver(port, handled(), { signature: 't=1,v1=00' })).status, 400);
     });
     assert.equal(pool.used, 0);
+    assert.equal(pool.built, 0);
+}));
+
+test('the webhook builds its database pool once, on the first verified event', () => withWebhook(async (port, pool) => {
+    await withStripeEnv(async () => {
+        assert.equal((await deliver(port, unhandled('evt_test_pool_1'))).status, 200);
+        assert.equal((await deliver(port, unhandled('evt_test_pool_2'))).status, 200);
+    });
+    assert.equal(pool.built, 1);
 }));
 
 test('an event signed too long ago is refused with 400', () => withWebhook(async (port) => {
@@ -174,11 +188,18 @@ const AUTH = lineWith("app.use('/api', auth);");
 async function withServerLines(lines, fn) {
     const app = express();
     const pool = untouchedPool();
+    const poolSettings = { stands: 'for server.js\'s settings' };
+    // The webhook's pool is built from server.js's own settings.
+    const createStripeWebhookPool = (settings) => {
+        assert.equal(settings, poolSettings);
+        return pool.factory();
+    };
     const auth = (_req, res) => res.status(401).json({ error: 'Unauthorized' });
-    new Function('app', 'express', 'stripeWebhook', 'pool', 'auth', lines.map((l) => l.text).join('\n'))(app, express, stripeWebhook, pool, auth);
+    new Function('app', 'express', 'stripeWebhook', 'createStripeWebhookPool', 'poolSettings', 'auth', lines.map((l) => l.text).join('\n'))(
+        app, express, stripeWebhook, createStripeWebhookPool, poolSettings, auth);
     const server = await listen(app);
     try {
-        await fn(server.port);
+        await fn(server.port, pool);
     } finally {
         await server.close();
     }
@@ -191,12 +212,13 @@ test('server.js mounts the webhook before it parses JSON bodies and before auth'
 
 const inFileOrder = (lines) => [...lines].sort((a, b) => a.at - b.at);
 
-test('through server.js\'s own lines, in its order, a signed event is verified and accepted', () => withServerLines(inFileOrder([MOUNT, JSON_BODIES, AUTH]), async (port) => {
+test('through server.js\'s own lines, in its order, a signed event is verified and accepted', () => withServerLines(inFileOrder([MOUNT, JSON_BODIES, AUTH]), async (port, pool) => {
     await withStripeEnv(async () => {
         const res = await deliver(port, unhandled('evt_test_wiring'));
         assert.equal(res.status, 200);
         assert.deepEqual(res.body, { received: true });
     });
+    assert.equal(pool.built, 1, 'the webhook\'s own pool, built from server.js\'s settings');
 }));
 
 test('a body parsed as JSON before the webhook can never pass verification', () => withServerLines([JSON_BODIES, MOUNT, AUTH], async (port) => {

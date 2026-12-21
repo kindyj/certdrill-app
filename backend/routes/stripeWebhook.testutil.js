@@ -44,6 +44,7 @@ function installFakeStripe() {
     }
     FakeStripe.webhooks = RealStripe.webhooks;
     FakeStripe.errors = RealStripe.errors;
+    FakeStripe.createFetchHttpClient = RealStripe.createFetchHttpClient;
     const path = require.resolve('stripe');
     require.cache[path] = { id: path, filename: path, loaded: true, exports: FakeStripe };
     return fake;

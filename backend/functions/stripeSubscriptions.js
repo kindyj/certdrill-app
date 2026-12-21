@@ -14,6 +14,11 @@
 // Any failure rolls the whole transaction back and answers an error, so Stripe delivers the
 // event again later.
 //
+// HOW LONG AN EVENT HOLDS ITS CONNECTION. From BEGIN to COMMIT, which includes the fetch.
+// The event stops waiting for Stripe after STRIPE_FETCH_DEADLINE_MS, whatever the network
+// does, and a lock wait ends after lock_timeout. The webhook passes in its own small pool
+// (functions/stripeWebhookPool.js), so an event never holds one of the app's connections.
+//
 // ORDER. Stripe does not deliver events in order, and an event's `created` is in seconds,
 // so it cannot order them. Because every event stores the subscription as fetched while it
 // is processed, an event that arrives late still stores the current state. The remaining
@@ -27,15 +32,17 @@
 // in metadata[USER_REFERENCE_METADATA_KEY], which the code creating Checkout Sessions sets.
 //   - A subscription without that metadata is matched only if it is already stored, to the
 //     user stored for it.
-//   - A Checkout Session's client_reference_id is a cross-check: when present it must name
-//     the same user. It never matches a subscription on its own.
+//   - A Checkout Session's client_reference_id is a cross-check on that one event: when
+//     present it must name the same user, or that event writes nothing and is logged. It
+//     never matches a subscription on its own, and it does not stop the subscription's other
+//     events (which carry no session reference) from being applied to the metadata's user.
 //   - A subscription already stored for one user is never moved to another: metadata naming a
 //     different user is a mismatch.
 //   - A reference to a users row that does not exist yet fails the write, because the foreign
 //     key refuses it; the event is answered with an error, and Stripe retries it.
-//   - A subscription that cannot be matched, or whose references disagree, is left alone:
-//     nothing is written, the event is logged and answered as received, since no retry would
-//     change it.
+//   - An event that cannot be matched to a user, or whose references disagree, is left
+//     alone: nothing is written, the event is logged and answered as received, since no
+//     retry would change it.
 
 const { listenForClientErrors } = require('./clientErrorListener');
 
@@ -142,8 +149,25 @@ function currentPeriodEnd(subscription) {
     return ends.length ? Math.max(...ends) : null;
 }
 
-// The longest any lock wait in an event's transaction may last. A wait that times out
-// fails the event, and Stripe delivers it again later.
+// The longest an event waits for Stripe's answer. An event that has none by then fails,
+// writes nothing and releases its connection, and Stripe delivers it again later.
+const STRIPE_FETCH_DEADLINE_MS = 5_000;
+
+/**
+ * Settles as `promise` does, or rejects once `ms` have passed. A later answer is ignored,
+ * and a later failure is handled here, so it is never an unhandled rejection.
+ */
+function withDeadline(promise, ms) {
+    let timer;
+    const deadline = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Stripe did not answer within ${ms} ms`)), ms);
+    });
+    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+// The longest any lock wait in an event's transaction may last: a second event for the same
+// subscription waits for the first, which holds the lock for at most its fetch and a few
+// statements. A wait that times out fails the event, and Stripe delivers it again later.
 const LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '10s'";
 
 const CLAIM_EVENT_SQL = `
@@ -158,13 +182,13 @@ const LOCK_SUBSCRIPTION_SQL = 'SELECT pg_advisory_xact_lock($1, hashtext($2))';
 
 const STORED_USER_SQL = 'SELECT user_id FROM stripe_subscriptions WHERE id = $1';
 
+// An update never changes user_id: a stored subscription keeps its user.
 const UPSERT_SUBSCRIPTION_SQL = `
     INSERT INTO stripe_subscriptions
         (id, user_id, stripe_customer_id, status, price_id,
          current_period_end, cancel_at_period_end, cancel_at, updated_at)
     VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, to_timestamp($8), NOW())
     ON CONFLICT (id) DO UPDATE SET
-        user_id = EXCLUDED.user_id,
         stripe_customer_id = EXCLUDED.stripe_customer_id,
         status = EXCLUDED.status,
         price_id = EXCLUDED.price_id,
@@ -184,8 +208,9 @@ const UPSERT_SUBSCRIPTION_SQL = `
  *   | {result:'unmatched', reason:'no_user_reference'|'invalid_user_reference'|'user_reference_mismatch', subscriptionId:string}>}
  *   Only 'applied' writes anything. 'ignored' is an event that names no subscription;
  *   'unmatched' a subscription that cannot be matched to a user.
- * @throws when the fetch from Stripe or a query fails, including a write for a user whose
- *   record does not exist yet; nothing is written.
+ * @throws when the fetch from Stripe fails or has no answer within STRIPE_FETCH_DEADLINE_MS,
+ *   or a query fails, including a write for a user whose record does not exist yet; nothing
+ *   is written.
  */
 async function applyStripeEvent(pool, stripe, event) {
     const named = subscriptionNamedBy(event);
@@ -203,7 +228,7 @@ async function applyStripeEvent(pool, stripe, event) {
             outcome = { result: 'duplicate' };
         } else {
             await client.query(LOCK_SUBSCRIPTION_SQL, [SUBSCRIPTION_LOCK_KEY, subscriptionId]);
-            const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+            const subscription = await withDeadline(stripe.subscriptions.retrieve(subscriptionId), STRIPE_FETCH_DEADLINE_MS);
             const stored = await client.query(STORED_USER_SQL, [subscriptionId]);
             const reference = userReferenceOf(subscription, clientReferenceId, stored.rows[0]?.user_id ?? null);
             if (reference.error) {
@@ -245,6 +270,7 @@ module.exports = {
     ENTITLED_STATUSES,
     HANDLED_EVENTS,
     SUBSCRIPTION_LOCK_KEY,
+    STRIPE_FETCH_DEADLINE_MS,
     isSubscribed,
     applyStripeEvent,
 };

@@ -15,14 +15,21 @@ const { applyStripeEvent } = require('../functions/stripeSubscriptions');
 //   400  the request is not an event signed with the webhook secret.
 //   200  the event was applied, had already been applied, names no subscription, or names
 //        one that cannot be matched to a user (logged; a retry could not change it).
-//   500  the event was not applied: its user's record does not exist yet, or the fetch from
-//        Stripe or a query failed. Nothing was written, and Stripe delivers the event again.
+//   500  the event was not applied: its user's record does not exist yet, the fetch from
+//        Stripe failed or had no answer within 5 s, a lock wait timed out, no webhook
+//        database connection came free in time, or a query failed. Nothing was written, and
+//        Stripe delivers the event again.
 //
 // What an event does is in functions/stripeSubscriptions.js. Neither the request body nor
 // the message of a Stripe error is ever logged (see functions/stripeClient.js).
+//
+// createPool builds the webhook's own database pool (functions/stripeWebhookPool.js). It is
+// called once, on the first event that passes the signature check, so nothing is built or
+// opened while Stripe is not configured or for a request that is refused.
 
-module.exports = (pool) => {
+module.exports = (createPool) => {
     const router = express.Router();
+    let pool = null;
 
     router.post('/', express.raw({ type: 'application/json' }), async (req, res) => {
         const secret = webhookSecret();
@@ -41,6 +48,7 @@ module.exports = (pool) => {
 
         let outcome;
         try {
+            pool ??= createPool();
             outcome = await applyStripeEvent(pool, stripe, event);
         } catch (err) {
             console.error(`[stripe-webhook] ${event.id} ${event.type}: failed, Stripe will retry: ${describeStripeError(err)}`);

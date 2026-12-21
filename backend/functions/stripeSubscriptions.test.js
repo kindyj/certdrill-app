@@ -71,3 +71,92 @@ test('when the connection drops during the fetch the event fails and the client 
     assert.ok(client.released[0] instanceof Error, 'released with the error, so the pool discards it');
     assert.equal(client.listenerCount('error'), 0);
 });
+
+// ----------------------------------------------------------------------------------------
+// The deadline on the fetch from Stripe.
+
+const { STRIPE_FETCH_DEADLINE_MS } = require('./stripeSubscriptions');
+
+// Lets pending promise callbacks run. setImmediate is not one of the mocked timers.
+const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+function track(promise) {
+    const state = { status: 'pending', error: undefined };
+    promise.then(() => { state.status = 'fulfilled'; }, (err) => { state.status = 'rejected'; state.error = err; });
+    return state;
+}
+
+// A Stripe whose fetch is in the test's hands: it never settles unless the test settles it.
+function heldStripe() {
+    const held = {};
+    held.started = new Promise((resolve) => { held.markStarted = resolve; });
+    held.stripe = {
+        subscriptions: {
+            retrieve: () => {
+                held.markStarted();
+                return new Promise((resolve, reject) => { held.resolve = resolve; held.reject = reject; });
+            },
+        },
+    };
+    return held;
+}
+
+test('an event whose fetch from Stripe has not finished after 5 seconds fails, writes nothing and releases its client', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const client = fakeClient();
+    const held = heldStripe();
+    const outcome = track(applyStripeEvent({ connect: async () => client }, held.stripe, event()));
+    await held.started;
+
+    assert.equal(STRIPE_FETCH_DEADLINE_MS, 5_000);
+    t.mock.timers.tick(4_999);
+    await flush();
+    assert.equal(outcome.status, 'pending', 'still waiting just before the deadline');
+
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(outcome.status, 'rejected', 'given up at the deadline');
+    assert.match(outcome.error.message, /^Stripe did not answer within 5000 ms$/);
+    assert.ok(!client.log.some((sql) => sql.startsWith('INSERT INTO stripe_subscriptions')), 'nothing stored');
+    assert.ok(!client.log.includes('COMMIT'), 'nothing committed, so the event id is not recorded');
+    assert.equal(client.log.at(-1), 'ROLLBACK');
+    assert.deepEqual(client.released, [undefined], 'the client is released, healthy');
+    assert.equal(client.listenerCount('error'), 0);
+});
+
+test('an answer or a failure from Stripe after the deadline changes nothing and is not an unhandled rejection', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+        for (const late of ['fails', 'answers']) {
+            const client = fakeClient();
+            const held = heldStripe();
+            const outcome = track(applyStripeEvent({ connect: async () => client }, held.stripe, event()));
+            await held.started;
+            t.mock.timers.tick(STRIPE_FETCH_DEADLINE_MS);
+            await flush();
+            assert.equal(outcome.status, 'rejected', late);
+            const sent = client.log.length;
+
+            if (late === 'fails') held.reject(new Error('late failure'));
+            else held.resolve(makeSubscription(SUB, { userId: 7 }));
+            await flush();
+            assert.equal(client.log.length, sent, `${late}: nothing more is sent to the database`);
+            assert.equal(client.released.length, 1, late);
+        }
+        assert.deepEqual(unhandled, []);
+    } finally {
+        process.removeListener('unhandledRejection', onUnhandled);
+    }
+});
+
+test('a fetch that finishes in time leaves no timer behind', async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+    const before = timers();
+    const client = fakeClient();
+    const outcome = await applyStripeEvent({ connect: async () => client }, stripeThat(() => {}), event());
+    assert.equal(outcome.result, 'applied');
+    assert.equal(timers(), before);
+});
