@@ -1,5 +1,6 @@
 import React from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { summarize, windowText } from './progressSummary';
 
 // Orange vs blue, deliberately. The two series have to stay distinguishable for
 // red-green colour blindness, and orange/green — the obvious pick from the accuracy
@@ -10,45 +11,6 @@ const ACCURACY_COLOR = '#38bdf8';
 function formatDay(isoStr) {
   const [year, month, day] = isoStr.split('-').map(Number);
   return new Date(year, month - 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-function points(n) {
-  return `${n} ${Math.abs(n) === 1 ? 'point' : 'points'}`;
-}
-
-function changeText(delta) {
-  if (delta === 0) return 'unchanged';
-  return `${delta > 0 ? 'up' : 'down'} ${points(Math.abs(delta))}`;
-}
-
-function windowText(days) {
-  return days === 1 ? 'today' : `over the last ${days} days`;
-}
-
-// The sentence a screen reader is given in place of the lines. Both series are cumulative
-// (see ProfilePage's fillGaps and fillAccuracy), so the last point is where the topic stands
-// and last minus first is what changed. Accuracy is null until the first answer, so its
-// change is measured from the first day it has a value.
-function summarize(formatted) {
-  const days = formatted.length;
-  if (days === 0) return 'No history in this period.';
-  const answered = formatted.filter(d => d.accuracy !== null);
-  let accuracy;
-  if (answered.length === 0) {
-    accuracy = 'No answers yet, so no accuracy.';
-  } else {
-    const first = answered[0];
-    const last = answered[answered.length - 1];
-    accuracy = answered.length === 1
-      ? `Accuracy ${last.accuracy}%, from the first answers on ${first.label}.`
-      : `Accuracy ${last.accuracy}%, ${changeText(last.accuracy - first.accuracy)} ${
-        first === formatted[0] ? windowText(days) : `since ${first.label}`}.`;
-  }
-  const startConfidence = formatted[0].confidence;
-  const endConfidence = formatted[days - 1].confidence;
-  const confidence =
-    `Confidence ${points(endConfidence)}, ${changeText(endConfidence - startConfidence)} ${windowText(days)}.`;
-  return `${accuracy} ${confidence}`;
 }
 
 function TopicChart({ topicName, series }) {
@@ -148,7 +110,7 @@ function TopicChart({ topicName, series }) {
       </div>
       <p className="sr-only">{summarize(formatted)}</p>
       <details className="progress-chart-data">
-        <summary>Data table</summary>
+        <summary>Data table<span className="sr-only"> for {topicName}</span></summary>
         <table>
           <caption className="sr-only">{topicName}: confidence and accuracy by day</caption>
           <thead>
