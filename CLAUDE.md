@@ -68,7 +68,7 @@ All are registered with `{ timezone: 'UTC' }`.
 
 | Schedule (UTC) | Job | What it does |
 | --- | --- | --- |
-| `0 0 * * *` | `generateTodayQuestion` | the daily question |
+| `0 0 * * *` | `generateTodayQuestion` | one question for a random topic (the homepage's daily question does not depend on it) |
 | `0 0-21/3` + `30 1-22/3` | `generateDeficitQuestion` | largest deficit first |
 | `10 0-21/3` + `40 1-22/3` | `generateNearCompleteQuestion` | smallest deficit first |
 | `20 0-21/3` + `50 1-22/3` | `generateLowestCountQuestion` | fewest questions first |
@@ -78,6 +78,17 @@ All are registered with `{ timezone: 'UTC' }`.
 | `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
 
 `labGuideRunner` is commented out on purpose because of its cost per run. Do not re-enable it.
+
+### The daily question: `GET /api/daily-question`
+
+Public, before auth, read by the homepage teaser. Each UTC day it serves one live question in a live topic from the existing bank, the same for everyone; nothing is generated for it and no table records it (`routes/dailyQuestion.js`).
+
+- **The rule:** rank every candidate by `sha256` of the UTC date and the question id; the first is the day's question. A rank depends only on the date and the question's own id, so an unchanged bank gives the same pick in every process and after a restart, and withdrawing other questions never changes it.
+- **The pick is remembered and re-read by id.** Each process ranks once per date, and requests that arrive while a ranking runs share it. Every request re-reads the remembered question by id, with both `deleted_at IS NULL` filters. The state lives inside `setupDailyQuestion`, so each call (each test app) starts empty.
+- **Withdrawing the pick or its topic** makes the re-read miss. The bank is ranked again and everyone moves to the next question for the date, which stays for the rest of the day even if the first is restored.
+- **An empty or failed ranking is not remembered;** the next request ranks again.
+- **A question added during the day does not displace the pick.** After a restart it does if it ranks first for the date, 1 chance in N+1 per added question for a bank of N. No column reliably records when a question was created, so the ranking cannot leave out the day's additions. Two processes that rank at different times can differ for the same reason.
+- **The date comes from the app's clock** (`toISOString`), so tests set it with node:test's Date mock: `routes/dailyQuestion.db.test.js`.
 
 ### Pausing question generation: `QUESTION_GENERATION_PAUSED`
 
