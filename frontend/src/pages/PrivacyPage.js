@@ -21,28 +21,33 @@ function PrivacyPage() {
                     <h2 className="privacy-h2">What data we collect</h2>
 
                     <h3 className="privacy-h3">Account information</h3>
-                    <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. Microsoft sends our server a unique identifier for your account and the display name on it. We store both in our database. We do not store your password — Microsoft manages credentials entirely — and our server does not store your email address.</p>
+                    <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. Each request your browser makes to our server carries a sign-in token issued by Microsoft, which may include your account identifier, display name and email address. We store the identifier, your display name and when your account was created. We do not store your email address or your password — Microsoft manages credentials entirely.</p>
 
                     <h3 className="privacy-h3">Study activity</h3>
-                    <p>We store, linked to your account: the answers you submit (for a free-text question, the text you typed), whether each was correct, the confidence ratings you record, your study goals (the topic and dates), and your answer history. We also store the review schedule we calculate from your answers and ratings (when each question is next due), your up or down votes on videos, and which further-learning resources you have ticked as completed. This data is used solely to personalise your study experience.</p>
+                    <p>We store, linked to your account: the answer option you choose for each question and whether it was correct, the confidence ratings you record, your study goals (the topic and dates), and your answer history. The answer you type before choosing an option is sent to OpenAI to be compared with the correct answer (see the table below) and is not stored. We also store the review schedule we calculate from your answers and ratings (when each question is next due), your up or down votes on videos, and which further-learning resources you have ticked as completed.</p>
+                    <p>We use this data to run your study experience: to choose which question to show you next, to show your progress, and to keep the site working. Your video votes are added to other learners' votes to rate each video, and a video with a low rating is flagged to the site administrator for replacement. The site administrator can also see recent answers, with the display name of the person who gave them, when maintaining the site.</p>
 
                     <h3 className="privacy-h3">Reminder notifications</h3>
-                    <p>Reminders are optional and start only if you turn them on in your profile and allow notifications in your browser. When you do, we store your browser's push subscription (the address and keys your browser's push service gives us for sending you a notification), the hour of day you chose, and your time zone offset. We use them to send a daily reminder that names the topic of one of your study goals and the days left until its date. Notifications are delivered through your browser's push service, which is run by your browser's maker. If you turn reminders off, we delete the subscription.</p>
+                    <p>Reminders are optional and start only if you turn them on in your profile and allow notifications in your browser. When you do, we store your browser's push subscription (the address and keys your browser's push service gives us for sending you a notification), the hour of day you chose, and your time zone offset. We use them to send a daily reminder that names the topic of your nearest upcoming study goal and the days left until its date; none is sent if you have no upcoming goal. Notifications are delivered through the push service your browser uses (see the table below), and the Web Push standard encrypts the message for your browser. If you turn reminders off, we delete the subscription.</p>
 
                     <h3 className="privacy-h3">Data stored in your browser</h3>
-                    <p>The site keeps the following in your browser's local storage on your device. We use no advertising cookies.</p>
+                    <p>This site sets no advertising cookies. It keeps the following in your browser:</p>
                     <ul className="privacy-list">
-                        <li>Sign-in state and tokens, kept by the Microsoft sign-in library so you stay signed in between visits. They stay in your browser until you sign out or clear site data; any script running on this site can read them.</li>
-                        <li>Your display settings: theme, page scale, and whether the study sidebar is collapsed.</li>
-                        <li>The domain, group and topic you last selected, so Study and Profile reopen where you left off.</li>
+                        <li>Sign-in data (your account details and tokens), kept by the Microsoft sign-in library in local storage so you stay signed in. It is encrypted with a key held in a cookie that browsers normally remove when you close them; once that cookie is gone, the stored sign-in data is cleared the next time the site loads. It is also removed when you sign out. While you are signing in, the library keeps temporary state in session storage.</li>
+                        <li>Your display settings, in local storage: theme, page scale, and whether the study sidebar is collapsed.</li>
+                        <li>The domain, group and topic you last selected, in local storage, so the Study page reopens where you left off.</li>
+                        <li>Cookies or storage set by Application Insights, as described under Usage data.</li>
                     </ul>
                     <p>The site also keeps a cached copy of its own pages and files in your browser so it loads faster; it does not cache data requests to our servers. Application Insights (see Usage data) may store its own identifier, as described there.</p>
 
-                    <h3 className="privacy-h3">Comments and feedback</h3>
-                    <p>If you post a comment on a question or submit feedback through the feedback form, the content of that submission is stored in our database.</p>
+                    <h3 className="privacy-h3">Comments, flags and feedback</h3>
+                    <p>If you post a comment on a question, the comment is stored with your account and can be seen by other signed-in users. If you submit feedback through the feedback form, the message is stored with your account and the page you were on (its path). If you flag a question, the reason you type is stored with your account and the question. When you ask for a new topic, the request is logged against your account for the administrator to review.</p>
+
+                    <h3 className="privacy-h3">Usage records</h3>
+                    <p>Each time you use an AI feature (generating a question or lab guide, or adding a topic) we store a record linked to your account with the time and how long it took, so that we can apply daily limits and track costs.</p>
 
                     <h3 className="privacy-h3">Usage data</h3>
-                    <p>We run Microsoft Azure Application Insights in your browser to understand how the site is used and to find errors. It records the pages you open (including when you move between pages within the site), errors and unhandled failures in the page, and the requests the site makes (to our servers and to the sign-in service), including the address requested, how long they took and whether they failed. Each record carries technical details about your browser and device, such as browser type, operating system, and screen size, and the address of the page. The service may also record your IP address, or an approximate location derived from it. To tell visits and sessions apart, it may set cookies or store a random identifier in your browser; this identifier is not linked to your name or email address. We do not use this data for advertising.</p>
+                    <p>We run Microsoft Azure Application Insights in your browser, and our server also sends it each request it handles, the calls it makes to other services, and its log output, to understand how the site is used and to find errors. It records the pages you open (including when you move between pages within the site), errors and unhandled failures in the page, and the requests the site makes (to our servers and to the sign-in service), including the address requested, how long they took and whether they failed. Each record carries technical details about your browser and device, such as browser type, operating system, and screen size, and the address of the page. The service may also record your IP address, or an approximate location derived from it. To tell visits and sessions apart, it may set cookies or store a random identifier in your browser; this identifier is not linked to your name or email address. We do not use this data for advertising.</p>
                     <p>We do not run advertising pixels.</p>
                 </section>
 
@@ -51,6 +56,7 @@ function PrivacyPage() {
                     <ul className="privacy-list">
                         <li>To deliver and personalise the study experience, including scheduling when each question is next shown to you</li>
                         <li>To send the study reminders you ask for</li>
+                        <li>To rate videos from learners' votes and to maintain the site</li>
                         <li>To track your progress and confidence over time</li>
                         <li>To generate AI-powered questions and grade your answers</li>
                         <li>To display relevant YouTube videos for further learning</li>
@@ -85,13 +91,18 @@ function PrivacyPage() {
                                 </tr>
                                 <tr>
                                     <td><strong>OpenAI</strong></td>
-                                    <td>Question generation and answer grading</td>
-                                    <td>For question generation and lab guides: topic names, existing question text and answers, and the topic names you type when you ask for a new topic. For free-text answers: the answer you type, together with the correct answer, to compare their meaning. For comment moderation: the text of each comment you post. We do not send your name, email address or account identifier. Answers to multiple-choice questions are not sent</td>
+                                    <td>Question generation, answer grading, lab guides, topic creation and comment moderation</td>
+                                    <td>For question generation and lab guides: topic names, existing question text and answers, and the topic names you type when you ask for a new topic. For free-text answers: the answer you type, together with the correct answer, to compare their meaning. For comment moderation: the text of each comment you submit. We do not send your name, email address or account identifier. Answers to multiple-choice questions are not sent</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Google / YouTube</strong></td>
-                                    <td>Relevant video suggestions and embedded video players</td>
-                                    <td>Only topic keywords are sent when we look up videos. Videos are embedded using YouTube's privacy-enhanced mode (youtube-nocookie.com). Your browser contacts Google when a video player is shown, so Google receives your IP address and browser details, and any video you play is subject to Google's privacy policy</td>
+                                    <td>Relevant video suggestions, embedded video players and site fonts</td>
+                                    <td>Only topic keywords are sent when we look up videos. Videos are embedded using YouTube's privacy-enhanced mode (youtube-nocookie.com). Your browser contacts Google when a video player is shown, and on every page to load the site's fonts from Google Fonts, so Google receives your IP address and browser details; any video you play is subject to Google's privacy policy</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Your browser's push service</strong> (for example Google, Mozilla or Apple)</td>
+                                    <td>Delivering study reminders, if you turn them on</td>
+                                    <td>The reminder message, encrypted for your browser, and the subscription address your browser gave us</td>
                                 </tr>
                             </tbody>
                         </table>
