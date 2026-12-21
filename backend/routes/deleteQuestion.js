@@ -4,18 +4,13 @@
  * @returns {Express.Router} - An Express router handling the delete operation
  */
 
+const adminOnly = require('../middleware/adminOnly');
 const { listenForClientErrors } = require('../functions/clientErrorListener');
 
 function deleteQuestion(pool) {
     const router = require('express').Router({ mergeParams: true });
 
-    router.delete('/', async (req, res) => {
-        const adminOids = (process.env.ADMIN_OIDS || '').split(',').map(s => s.trim()).filter(Boolean);
-        const callerOid = req.auth?.oid || req.auth?.sub;
-        if (!callerOid || !adminOids.includes(callerOid)) {
-            return res.status(403).json({ success: false, message: 'Admin access required.' });
-        }
-
+    router.delete('/', adminOnly(pool), async (req, res) => {
         const questionId = parseInt(req.params.questionId, 10);
 
         let client;
