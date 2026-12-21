@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
 import { useRoles } from '../context/RolesContext';
+import { settleWrite } from '../api/settleWrite';
 import './Study.css';
 
 import SelectDomain from './StudyPageComponents/SelectDomain';
@@ -48,6 +49,7 @@ function Study() {
   const [startDate, setStartDate] = useState('');
   const [extendOpen, setExtendOpen] = useState(false);
   const [extendDate, setExtendDate] = useState('');
+  const [goalError, setGoalError] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem('studySidebarCollapsed') === 'true'
   );
@@ -143,6 +145,7 @@ function Study() {
     setStartDate('');
     setExtendOpen(false);
     setExtendDate('');
+    setGoalError(null);
     setQuestions([]);
     if (!selectedTopic) return;
 
@@ -471,32 +474,38 @@ function Study() {
   };
 
   const handleResetGoal = async () => {
-    try {
-      const response = await authFetch(`${process.env.REACT_APP_API_URL}/api/goal/${selectedTopic}`, {
+    setGoalError(null);
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/goal/${selectedTopic}`, {
         method: 'DELETE',
-      });
-      const data = await response.json();
-      if (!data.error) { setGoalDate(''); setStartDate(''); setExtendOpen(false); }
-    } catch (error) {
-      console.error('Error resetting goal:', error);
+      }),
+      'The goal was not reset.'
+    );
+    if (!result.ok) {
+      setGoalError(result.message);
+      return;
     }
+    setGoalDate(''); setStartDate(''); setExtendOpen(false);
   };
 
   const handleExtend = async () => {
     if (!extendDate) return;
-    try {
-      const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/goal/${selectedTopic}`, {
+    setGoalError(null);
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/goal/${selectedTopic}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goal_date: extendDate }),
-      });
-      if (!res.ok) throw new Error(`Server returned ${res.status}`);
-      setGoalDate(extendDate);
-      setExtendOpen(false);
-      setExtendDate('');
-    } catch (error) {
-      console.error('Error extending goal:', error);
+      }),
+      'The new goal date was not saved.'
+    );
+    if (!result.ok) {
+      setGoalError(result.message);
+      return;
     }
+    setGoalDate(extendDate);
+    setExtendOpen(false);
+    setExtendDate('');
   };
 
   const selectedTopicObj = topics.find((t) => t.id === parseInt(selectedTopic, 10));
@@ -695,6 +704,7 @@ function Study() {
                       <p className="study-pace-detail">{goalPace.currentConfidence} / {goalPace.targetConfidence} confidence pts</p>
                     </div>
                   )}
+                  {goalError && <p className="study-save-error" role="alert">{goalError}</p>}
                   {extendOpen ? (
                     <div className="study-date-row" style={{ marginTop: '0.5rem' }}>
                       <input

@@ -1609,6 +1609,13 @@
     margin: 0;
 }
 
+/* ── A save the server did not accept, shown where its result would have appeared ── */
+.study-save-error {
+    font-size: 13px;
+    color: var(--color-error);
+    margin: 8px 0 0;
+}
+
 /* ── Responsive ─────────────────────────────── */
 @media (min-width: 1280px) {
     .study-main {
