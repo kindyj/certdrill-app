@@ -16,6 +16,7 @@ const { createAiUsagePool } = require('./aiUsageFakePool.testutil');
 const { CAP_ENV } = require('./scheduledGenerationCap');
 const { PAUSE_ENV } = require('./generationPause');
 const generateQuestion = require('./generateQuestion');
+const { ScheduledCapReachedError, capReachedText } = require('./scheduledGenerationCount');
 
 const NOW = '2026-12-19T12:00:00.000Z';
 const EARLIER_TODAY = '2026-12-19T00:00:05.000Z';
@@ -193,4 +194,68 @@ test('a database error during the claim stops the call and discards the connecti
     assert.equal(reachedTopicLookup(pool), false, 'no work without a claim');
     assert.equal(pool.releases.length, 1);
     assert.match(String(pool.releases[0]?.message), /induced failure/, 'released with the error, so the connection is dropped');
+});
+
+test("a scheduled call by a user's row is not counted: only rows with no user_id are", async () => {
+    const pool = createAiUsagePool({ now: NOW });
+    pool.addUsage('cron_deficit', { user_id: 'someone' });
+    await withEnv({ cap: '1' }, async () => {
+        await generateQuestion(pool, 1, { source: 'cron_deficit' }).catch(() => {});
+    });
+    await pool.idle();
+    assert.equal(pool.rows.filter((r) => r.user_id === null).length, 1, 'the claim was admitted');
+});
+
+test('a claim that cannot get the lock in time is a skipped tick: nothing written, connection kept', async () => {
+    const pool = createAiUsagePool({ now: NOW, lockBusy: true });
+    await withEnv({ cap: '1' }, async () => {
+        await assert.rejects(
+            () => generateQuestion(pool, 1, { source: 'cron_deficit' }),
+            (err) => {
+                assert.equal(err.name, 'ScheduledSlotBusyError');
+                assert.ok(err instanceof ScheduledCapReachedError, 'every job already skips on this class');
+                assert.equal(err.code, 'scheduled_slot_busy');
+                assert.match(capReachedText(err), /another scheduled generation call/);
+                return true;
+            },
+        );
+    });
+    await pool.idle();
+    assert.equal(pool.rows.length, 0);
+    assert.equal(reachedTopicLookup(pool), false, 'no work without a claim');
+    assert.deepEqual(pool.releases, [undefined], 'released healthy, not discarded');
+    assert.ok(indexOf(pool, /^ROLLBACK$/) > indexOf(pool, /lock_timeout/), 'the transaction was rolled back');
+});
+
+test('the lock timeout is set after BEGIN and before the lock is taken', async () => {
+    const pool = createAiUsagePool({ now: NOW });
+    await withEnv({ cap: '1' }, async () => {
+        await generateQuestion(pool, 1, { source: 'cron_deficit' }).catch(() => {});
+    });
+    const begin = indexOf(pool, /^BEGIN$/);
+    const timeout = indexOf(pool, /lock_timeout/);
+    const lock = indexOf(pool, /pg_advisory_xact_lock/);
+    assert.ok(begin >= 0 && begin < timeout && timeout < lock);
+});
+
+test('an error event on the checked-out client during a claim is handled, and the listener is gone afterwards', async () => {
+    const pool = createAiUsagePool({ now: NOW });
+    await withEnv({ cap: '1' }, async () => {
+        const call = generateQuestion(pool, 1, { source: 'cron_deficit' }).catch(() => {});
+        while (!pool.log.some((q) => q.text === 'BEGIN')) await new Promise((resolve) => setImmediate(resolve));
+        const client = pool.clients[0];
+        assert.equal(client.listenerCount('error'), 1, 'a listener is attached while the client is held');
+        // An EventEmitter throws on 'error' with no listener; that is the crash.
+        assert.doesNotThrow(() => client.emit('error', new Error('connection terminated')));
+        await call;
+        assert.equal(client.listenerCount('error'), 0, 'removed before the client goes back to the pool');
+    });
+});
+
+test('the error listener is removed on the failure path too', async () => {
+    const pool = createAiUsagePool({ now: NOW, failOn: /^SELECT COUNT/ });
+    await withEnv({ cap: '1' }, async () => {
+        await generateQuestion(pool, 1, { source: 'cron_deficit' }).catch(() => {});
+    });
+    assert.equal(pool.clients[0].listenerCount('error'), 0);
 });

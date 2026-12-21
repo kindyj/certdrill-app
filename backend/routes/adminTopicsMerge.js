@@ -1,4 +1,5 @@
 const express = require('express');
+const { listenForClientErrors } = require('../functions/clientErrorListener');
 const adminOnly = require('../middleware/adminOnly');
 const getEmbeddings = require('../functions/getEmbeddingsFromOpenAI');
 const { markPaidCallStarted } = require('../middleware/paidCall');
@@ -141,6 +142,7 @@ module.exports = (pool, aiLimiter) => {
         if (validationError) return res.status(400).json({ error: validationError });
 
         let client;
+        let detachErrorListener = () => {};
         try {
             client = await pool.connect();
         } catch (err) {
@@ -148,6 +150,7 @@ module.exports = (pool, aiLimiter) => {
             return res.status(500).json({ error: 'Merge failed.' });
         }
         try {
+            detachErrorListener = listenForClientErrors(client, 'merge');
             // Pre-transaction validations
             const [srcResult, tgtResult] = await Promise.all([
                 client.query('SELECT id FROM topics WHERE id = $1 AND deleted_at IS NULL', [sourceId]),
@@ -247,6 +250,7 @@ module.exports = (pool, aiLimiter) => {
             console.error('[merge] Error:', err.message);
             res.status(500).json({ error: 'Merge failed.' });
         } finally {
+            detachErrorListener();
             client.release();
         }
     });

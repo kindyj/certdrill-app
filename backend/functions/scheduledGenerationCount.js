@@ -30,6 +30,7 @@
 //     take the last slot, on one app instance or several.
 
 const { getScheduledDailyCap, CAP_ENV } = require('./scheduledGenerationCap');
+const { listenForClientErrors } = require('./clientErrorListener');
 
 // The `source` each scheduled job passes to generateQuestion. A new scheduled job
 // must be added here, or the cap does not see it.
@@ -44,7 +45,14 @@ const COUNT_TODAY_SQL = `
     SELECT COUNT(*)::int AS made
     FROM ai_usage
     WHERE endpoint = ANY($1::text[])
+      AND user_id IS NULL
       AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
+
+// How long a claim waits for the advisory lock. Each waiting claim holds a pool
+// client (max 10) and its job's isRunning latch, so the wait is bounded; a claim that
+// times out is a skipped tick (ScheduledSlotBusyError), not a failure.
+const LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '10s'";
+const LOCK_NOT_AVAILABLE = '55P03';
 
 const CLAIM_SQL = 'INSERT INTO ai_usage (user_id, endpoint) VALUES (NULL, $1) RETURNING id';
 
@@ -64,8 +72,22 @@ class ScheduledCapReachedError extends Error {
     }
 }
 
+/**
+ * Thrown (as a kind of ScheduledCapReachedError, so every job already skips on it)
+ * when the claim could not get the advisory lock within LOCK_TIMEOUT_SQL's wait.
+ */
+class ScheduledSlotBusyError extends ScheduledCapReachedError {
+    constructor(cap) {
+        super(cap, null);
+        this.name = 'ScheduledSlotBusyError';
+        this.code = 'scheduled_slot_busy';
+        this.busy = true;
+    }
+}
+
 /** The text a job logs after "Skipping — " when the cap stops it. */
-function capReachedText({ cap, made }) {
+function capReachedText({ cap, made, busy }) {
+    if (busy) return `another scheduled generation call held the cap lock too long (${CAP_ENV} ${cap})`;
     return `the scheduled daily cap is reached (${made} of ${cap} used today, ${CAP_ENV})`;
 }
 
@@ -96,10 +118,13 @@ async function claimScheduledSlot(pool, source, env = process.env) {
     if (cap === null) return null;
 
     const client = await pool.connect();
+    // Without a listener a dropped connection's 'error' event is an uncaught exception.
+    const detachErrorListener = listenForClientErrors(client, 'scheduled-cap');
     let made;
     let usageId = null;
     try {
         await client.query('BEGIN');
+        await client.query(LOCK_TIMEOUT_SQL);
         // Its own statement, before the count: under READ COMMITTED each statement
         // reads a snapshot taken when it starts, so the count must start after the
         // lock is held to see a row the previous holder committed.
@@ -113,10 +138,21 @@ async function claimScheduledSlot(pool, source, env = process.env) {
         }
     } catch (err) {
         // Releasing with the error discards the connection, which ends its
-        // transaction and frees the lock.
-        client.release(err);
+        // transaction and frees the lock. A lock timeout leaves the connection
+        // healthy, so it is rolled back and kept.
+        let discard = err;
+        if (err && err.code === LOCK_NOT_AVAILABLE) {
+            try {
+                await client.query('ROLLBACK');
+                discard = undefined;
+            } catch (_rollbackError) { /* discard the connection below */ }
+        }
+        detachErrorListener();
+        client.release(discard);
+        if (!discard) throw new ScheduledSlotBusyError(cap);
         throw err;
     }
+    detachErrorListener();
     client.release();
 
     if (usageId === null) throw new ScheduledCapReachedError(cap, made);
@@ -127,7 +163,9 @@ module.exports = {
     SCHEDULED_SOURCES,
     COUNT_TODAY_SQL,
     CLAIM_LOCK_KEYS,
+    LOCK_TIMEOUT_SQL,
     ScheduledCapReachedError,
+    ScheduledSlotBusyError,
     capReachedText,
     scheduledCapStatus,
     claimScheduledSlot,
