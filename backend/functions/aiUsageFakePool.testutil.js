@@ -21,6 +21,8 @@
 // like) are answered by `other(text, params)`, which defaults to no rows. `failOn`
 // (a regex) makes any matching statement throw, to test the error paths.
 
+const { EventEmitter } = require('node:events');
+
 const norm = (text) => text.replace(/\s+/g, ' ').trim();
 
 const utcMidnight = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -28,11 +30,12 @@ const utcMidnight = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth()
 const COUNT_PREFIX = 'SELECT COUNT(*)::int AS made FROM ai_usage WHERE ';
 const CLAUSES = {
     'endpoint = ANY($1::text[])': (row, params) => params[0].includes(row.endpoint),
+    'user_id IS NULL': (row) => row.user_id === null,
     "created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'":
         (row, _params, now) => row.created_at >= utcMidnight(now),
 };
 
-function createAiUsagePool({ now, usage = [], other = () => [], failOn = null } = {}) {
+function createAiUsagePool({ now, usage = [], other = () => [], failOn = null, lockBusy = false } = {}) {
     const rows = usage.map((u, i) => ({
         id: i + 1, user_id: null, duration_ms: null, ...u, created_at: new Date(u.created_at),
     }));
@@ -47,6 +50,7 @@ function createAiUsagePool({ now, usage = [], other = () => [], failOn = null } 
         rows,
         log: [],                // every statement, in order: { text, params, conn }
         connects: 0,
+        clients: [],            // every client connect() handed out (EventEmitters)
         releases: [],           // the argument each release() got
         idle: async () => {
             while (pending.size) await Promise.allSettled([...pending]);
@@ -76,8 +80,21 @@ function createAiUsagePool({ now, usage = [], other = () => [], failOn = null } 
             return { rows: [] };
         }
 
+        if (sql === "SET LOCAL lock_timeout = '10s'") {
+            if (!txn?.open) throw new Error('fake pool: SET LOCAL outside a transaction');
+            txn.lockTimeout = true;
+            return { rows: [] };
+        }
+
         if (sql === 'SELECT pg_advisory_xact_lock($1, $2)') {
             if (!txn?.open) throw new Error('fake pool: advisory xact lock outside a transaction');
+            // `lockBusy` models the lock being held elsewhere for longer than the
+            // wait the claim allows itself: with a lock_timeout set the wait ends in
+            // SQLSTATE 55P03, and without one it would wait forever.
+            if (lockBusy) {
+                if (!txn.lockTimeout) throw new Error('fake pool: would wait forever on the lock (no lock_timeout set)');
+                throw Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' });
+            }
             // First come, first served: wait for the previous holder's transaction to end.
             const previous = lockTail;
             let unlock;
@@ -134,7 +151,7 @@ function createAiUsagePool({ now, usage = [], other = () => [], failOn = null } 
         const conn = `client${pool.connects}`;
         const txn = { open: false, inserted: [], unlock: () => {} };
         let released = false;
-        return {
+        const client = Object.assign(new EventEmitter(), {
             query: (text, params) => track(run(text, params, txn, conn)),
             release: (err) => {
                 if (released) throw new Error('Release called on client which has already been released to the pool.');
@@ -146,7 +163,9 @@ function createAiUsagePool({ now, usage = [], other = () => [], failOn = null } 
                 txn.inserted = [];
                 releaseLock(txn);
             },
-        };
+        });
+        pool.clients.push(client);
+        return client;
     };
 
     pool.addUsage = (endpoint, { user_id = null } = {}) => {
