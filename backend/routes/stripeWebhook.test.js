@@ -125,15 +125,30 @@ test('an event signed too long ago is refused with 400', () => withWebhook(async
     });
 }));
 
-test('a refused request logs neither the body nor the secret', () => withWebhook(async (port) => {
-    const lines = await captureConsole(() => withStripeEnv(async () => {
-        await deliver(port, makeEvent('evt_test_secretive', 'customer.created', { id: 'cus_test_1', email: 'learner@example.com' }),
-            { secret: 'wrong-secret' });
-    }));
-    const logged = lines.join('\n');
-    assert.ok(lines.length > 0, 'the refusal is logged');
-    for (const text of ['learner@example.com', 'evt_test_secretive', TEST_WEBHOOK_SECRET, TEST_WEBHOOK_SECRET.slice(-4), 'wrong-secret']) {
-        assert.ok(!logged.includes(text), `the log must not contain ${JSON.stringify(text)}`);
+test('a refused request logs a fixed line only', () => withWebhook(async (port) => {
+    // Refusals of several kinds. Each must log the same fixed line and nothing else: nothing
+    // from the request, the configured secret, or the SDK's error.
+    const event = makeEvent('evt_test_secretive', 'customer.created', { id: 'cus_test_1', email: 'learner@example.com' });
+    const payload = JSON.stringify(event);
+    const refusals = {
+        'signed with another secret': { signature: sign(payload, { secret: 'wrong-secret' }) },
+        'body changed after signing': { body: JSON.stringify({ ...event, type: 'customer.deleted' }), signature: sign(payload) },
+        'no signature': { signature: null },
+        'signed too long ago': { signature: sign(payload, { timestamp: Math.floor(Date.now() / 1000) - 3600 }) },
+        'signature with extra fields': { signature: `${sign(payload, { secret: 'wrong-secret' })},secret=whsec_${'*'.repeat(24)}zzzz,payload=00000000` },
+    };
+    for (const [kind, options] of Object.entries(refusals)) {
+        let res;
+        const lines = await captureConsole(() => withStripeEnv(async () => {
+            res = await deliver(port, null, { body: payload, ...options });
+        }));
+        assert.equal(res.status, 400, kind);
+        assert.deepEqual(lines, ['[stripe-webhook] rejected a request whose signature did not verify'], kind);
+        const logged = lines.join('\n');
+        for (const text of ['learner@example.com', 'evt_test_secretive', TEST_WEBHOOK_SECRET, TEST_WEBHOOK_SECRET.slice(-4),
+            String(TEST_WEBHOOK_SECRET.length), 'wrong-secret', 'whsec_', 'signing secret', 'Webhook']) {
+            assert.ok(!logged.includes(text), `${kind}: the log must not contain ${JSON.stringify(text)}`);
+        }
     }
 }));
 

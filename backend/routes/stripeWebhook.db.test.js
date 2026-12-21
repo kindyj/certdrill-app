@@ -243,31 +243,88 @@ test('a cancellation scheduled with cancel_at ends the plan at that time', { ski
     assert.equal(await plan(), 'free', 'past its cancel_at, a subscription Stripe still reports as active gives no plan');
 }));
 
-test('a subscription with no user reference, or with two that disagree, is not applied', { skip }, () => withApp(async ({ send, recorded, subscriptionCount }) => {
-    stripeHas('sub_test_foreign', {});
-    const foreign = await send(makeEvent('evt_test_foreign', 'customer.subscription.updated', subscriptionPayload('sub_test_foreign')));
-    assert.equal(foreign.status, 200, 'answered, since no retry could change it');
-
-    stripeHas('sub_test_mismatch', { userId: LEARNER });
-    const mismatch = await send(makeEvent('evt_test_mismatch', 'checkout.session.completed', checkoutSession('sub_test_mismatch', String(OTHER))));
-    assert.equal(mismatch.status, 200);
-
-    stripeHas('sub_test_garbled', { userId: 'not-a-user-id' });
-    const garbled = await send(makeEvent('evt_test_garbled', 'customer.subscription.updated', subscriptionPayload('sub_test_garbled')));
-    assert.equal(garbled.status, 200);
-
+test('a subscription without a user reference, or with references that disagree, is not applied', { skip }, () => withApp(async ({ send, recorded, subscriptionCount }) => {
+    const cases = [
+        // [event id, the subscription's user metadata, the event]
+        ['evt_test_foreign', undefined, (sub) => makeEvent('evt_test_foreign', 'customer.subscription.updated', subscriptionPayload(sub))],
+        ['evt_test_mismatch', LEARNER, (sub) => makeEvent('evt_test_mismatch', 'checkout.session.completed', checkoutSession(sub, String(OTHER)))],
+        ['evt_test_bad_session', LEARNER, (sub) => makeEvent('evt_test_bad_session', 'checkout.session.completed', checkoutSession(sub, 'not-a-user-id'))],
+        ['evt_test_garbled', 'not-a-user-id', (sub) => makeEvent('evt_test_garbled', 'customer.subscription.updated', subscriptionPayload(sub))],
+        // One past the largest users.id.
+        ['evt_test_too_large', '2147483648', (sub) => makeEvent('evt_test_too_large', 'customer.subscription.updated', subscriptionPayload(sub))],
+    ];
+    for (const [eventId, userId, eventFor] of cases) {
+        const sub = `sub_${eventId}`;
+        stripeHas(sub, { userId });
+        const res = await send(eventFor(sub));
+        assert.equal(res.status, 200, `${eventId}: answered, since no retry could change it`);
+        assert.equal(await recorded(eventId), false, eventId);
+    }
     assert.equal(await subscriptionCount(), 0);
-    for (const id of ['evt_test_foreign', 'evt_test_mismatch', 'evt_test_garbled']) assert.equal(await recorded(id), false, id);
 }));
 
-test('the session\'s reference is used when the subscription has none, and later events find the stored user', { skip }, () => withApp(async ({ send, row }) => {
-    stripeHas('sub_test_session_ref', { status: 'active' });
-    assert.equal((await send(makeEvent('evt_test_ref_1', 'checkout.session.completed', checkoutSession('sub_test_session_ref', String(OTHER))))).status, 200);
-    assert.equal((await row('sub_test_session_ref')).user_id, OTHER);
+test('the largest users.id is a valid reference', { skip }, () => withApp(async ({ send, row }) => {
+    stripeHas('sub_test_max_id', { userId: '2147483647' });
+    const res = await send(makeEvent('evt_test_max_id', 'customer.subscription.updated', subscriptionPayload('sub_test_max_id')));
+    assert.equal(res.status, 500, 'matched to a user whose record does not exist, so Stripe retries');
+    assert.equal(await row('sub_test_max_id'), undefined);
+}));
 
-    stripeHas('sub_test_session_ref', { status: 'canceled' });
-    assert.equal((await send(makeEvent('evt_test_ref_2', 'customer.subscription.deleted', subscriptionPayload('sub_test_session_ref', 'canceled')))).status, 200);
-    assert.deepEqual([(await row('sub_test_session_ref')).user_id, (await row('sub_test_session_ref')).status], [OTHER, 'canceled']);
+test('a checkout session\'s reference alone does not match a subscription', { skip }, () => withApp(async ({ send, recorded, subscriptionCount }) => {
+    stripeHas('sub_test_session_only', { status: 'active' });
+    const res = await send(makeEvent('evt_test_session_only', 'checkout.session.completed', checkoutSession('sub_test_session_only', String(OTHER))));
+    assert.equal(res.status, 200);
+    assert.equal(await subscriptionCount(), 0);
+    assert.equal(await recorded('evt_test_session_only'), false);
+}));
+
+test('a stored subscription whose metadata is gone is matched to its stored user', { skip }, () => withApp(async ({ send, row }) => {
+    stripeHas('sub_test_stored', { userId: LEARNER, status: 'active' });
+    assert.equal((await send(makeEvent('evt_test_stored_1', 'customer.subscription.updated', subscriptionPayload('sub_test_stored')))).status, 200);
+
+    stripeHas('sub_test_stored', { status: 'past_due' });
+    assert.equal((await send(makeEvent('evt_test_stored_2', 'invoice.payment_failed', invoiceFor('sub_test_stored')))).status, 200);
+    assert.deepEqual([(await row('sub_test_stored')).user_id, (await row('sub_test_stored')).status], [LEARNER, 'past_due']);
+
+    // A session reference that agrees with the stored user is accepted; one that does not is a mismatch.
+    stripeHas('sub_test_stored', { status: 'active' });
+    assert.equal((await send(makeEvent('evt_test_stored_3', 'checkout.session.completed', checkoutSession('sub_test_stored', String(LEARNER))))).status, 200);
+    assert.equal((await row('sub_test_stored')).status, 'active');
+    stripeHas('sub_test_stored', { status: 'canceled' });
+    assert.equal((await send(makeEvent('evt_test_stored_4', 'checkout.session.completed', checkoutSession('sub_test_stored', String(OTHER))))).status, 200);
+    assert.equal((await row('sub_test_stored')).status, 'active', 'the mismatched event changed nothing');
+}));
+
+test('a stored subscription is not moved to another user, or matched by metadata that is not a user id', { skip }, () => withApp(async ({ send, row, recorded, plan }) => {
+    stripeHas('sub_test_owner', { userId: LEARNER, status: 'active' });
+    assert.equal((await send(makeEvent('evt_test_owner_1', 'customer.subscription.updated', subscriptionPayload('sub_test_owner')))).status, 200);
+
+    stripeHas('sub_test_owner', { userId: OTHER, status: 'past_due' });
+    assert.equal((await send(makeEvent('evt_test_owner_2', 'customer.subscription.updated', subscriptionPayload('sub_test_owner')))).status, 200);
+    stripeHas('sub_test_owner', { userId: 'not-a-user-id', status: 'past_due' });
+    assert.equal((await send(makeEvent('evt_test_owner_3', 'customer.subscription.updated', subscriptionPayload('sub_test_owner')))).status, 200);
+
+    assert.deepEqual([(await row('sub_test_owner')).user_id, (await row('sub_test_owner')).status], [LEARNER, 'active'], 'the stored row is unchanged');
+    assert.equal(await recorded('evt_test_owner_2'), false);
+    assert.equal(await recorded('evt_test_owner_3'), false);
+    assert.equal(await plan('dbtest-stripe-other'), 'free');
+}));
+
+test('a subscription whose items end on different dates is stored with the latest end', { skip }, () => withApp(async ({ send, row }) => {
+    const earlier = nowSeconds() + 5 * 86400;
+    const later = nowSeconds() + 40 * 86400;
+    stripeHas('sub_test_two_items', { userId: LEARNER, periodEnds: [earlier, later] });
+    assert.equal((await send(makeEvent('evt_test_two_items', 'customer.subscription.updated', subscriptionPayload('sub_test_two_items')))).status, 200);
+    assert.equal((await row('sub_test_two_items')).current_period_end, String(later));
+}));
+
+test('a user who holds a subscription row cannot be deleted', { skip }, () => withApp(async ({ send, pool, row }) => {
+    stripeHas('sub_test_restrict', { userId: LEARNER });
+    assert.equal((await send(makeEvent('evt_test_restrict', 'customer.subscription.updated', subscriptionPayload('sub_test_restrict')))).status, 200);
+    await pool.query('SAVEPOINT delete_user');
+    await assert.rejects(pool.query('DELETE FROM users WHERE id = $1', [LEARNER]), { code: '23503' });
+    await pool.query('ROLLBACK TO SAVEPOINT delete_user');
+    assert.equal((await row('sub_test_restrict')).user_id, LEARNER);
 }));
 
 test('isSubscribed holds only for an active or trialing subscription whose period has not ended', { skip }, () => withApp(async ({ pool }) => {

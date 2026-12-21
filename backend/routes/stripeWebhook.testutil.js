@@ -8,6 +8,7 @@
 // talks to Stripe.
 
 const http = require('node:http');
+const util = require('node:util');
 const RealStripe = require('stripe');
 
 // The settings functions/stripeClient.js reads. Spelled out rather than imported, because
@@ -77,7 +78,7 @@ function makeEvent(id, type, object, created = nowSeconds()) {
 
 /** A subscription as subscriptions.retrieve returns it, with the fields the webhook reads. */
 function makeSubscription(id, { userId, status = 'active', customer = 'cus_test_1', price = 'price_test_monthly',
-    periodEnd = nowSeconds() + 30 * 86400, cancelAtPeriodEnd = false, cancelAt = null } = {}) {
+    periodEnd = nowSeconds() + 30 * 86400, periodEnds = [periodEnd], cancelAtPeriodEnd = false, cancelAt = null } = {}) {
     return {
         id,
         object: 'subscription',
@@ -86,7 +87,12 @@ function makeSubscription(id, { userId, status = 'active', customer = 'cus_test_
         cancel_at_period_end: cancelAtPeriodEnd,
         cancel_at: cancelAt,
         metadata: userId === undefined ? {} : { user_id: String(userId) },
-        items: { object: 'list', data: [{ id: `si_${id}`, object: 'subscription_item', price: { id: price }, current_period_end: periodEnd }] },
+        items: {
+            object: 'list',
+            data: periodEnds.map((end, index) => ({
+                id: `si_${id}_${index}`, object: 'subscription_item', price: { id: price }, current_period_end: end,
+            })),
+        },
     };
 }
 
@@ -140,11 +146,11 @@ function get(port, path, oid) {
     });
 }
 
-/** Captures console output while fn runs. */
+/** Captures console output while fn runs, formatted as the console would print it. */
 async function captureConsole(fn) {
     const lines = [];
     const saved = { log: console.log, warn: console.warn, error: console.error };
-    for (const name of Object.keys(saved)) console[name] = (...args) => lines.push(args.map(String).join(' '));
+    for (const name of Object.keys(saved)) console[name] = (...args) => lines.push(util.format(...args));
     try {
         await fn();
     } finally {

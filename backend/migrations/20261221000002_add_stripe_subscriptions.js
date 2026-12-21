@@ -26,7 +26,8 @@ exports.up = (pgm) => {
 
   pgm.createTable('stripe_subscriptions', {
     id:                   { type: 'varchar(255)', primaryKey: true },
-    user_id:              { type: 'integer', notNull: true, references: 'users(id)', onDelete: 'CASCADE' },
+    // RESTRICT: a user who holds a subscription row cannot be deleted until the row is dealt with.
+    user_id:              { type: 'integer', notNull: true, references: 'users(id)', onDelete: 'RESTRICT' },
     stripe_customer_id:   { type: 'varchar(255)', notNull: true },
     status:               { type: 'varchar(50)', notNull: true },
     price_id:             { type: 'varchar(255)' },

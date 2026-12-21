@@ -49,10 +49,12 @@ test('the client uses the API version the installed SDK was built for', () => {
     assert.equal(client.getApiField('version'), STRIPE_API_VERSION);
 });
 
-test('a request to Stripe is bounded in time and retried at most once', () => {
+test('a request to Stripe gives up after 5 seconds and is not retried', () => {
+    // The webhook's request is made while it holds a pool client and a lock, so this is
+    // the longest it holds them for the fetch.
     const client = stripeClient({ [SECRET_KEY_ENV]: PLACEHOLDER_KEY });
-    assert.equal(client.getApiField('timeout'), 10_000);
-    assert.equal(client.getMaxNetworkRetries(), 1);
+    assert.equal(client.getApiField('timeout'), 5_000);
+    assert.equal(client.getMaxNetworkRetries(), 0);
 });
 
 test('the webhook helper accepts the raw body and refuses a parsed one', () => {

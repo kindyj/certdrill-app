@@ -14,7 +14,7 @@ const { applyStripeEvent } = require('../functions/stripeSubscriptions');
 //        Nothing is read or verified.
 //   400  the request is not an event signed with the webhook secret.
 //   200  the event was applied, had already been applied, names no subscription, or names
-//        one this app's checkout did not make (logged; a retry could not change it).
+//        one that cannot be matched to a user (logged; a retry could not change it).
 //   500  the event was not applied: its user's record does not exist yet, or the fetch from
 //        Stripe or a query failed. Nothing was written, and Stripe delivers the event again.
 //

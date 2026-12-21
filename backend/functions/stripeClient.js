@@ -22,9 +22,10 @@ const WEBHOOK_SECRET_ENV = 'STRIPE_WEBHOOK_SECRET';
 const STRIPE_API_VERSION = '2026-12-16.endive';
 
 // The longest one request to Stripe may take, and how many times a failed one is retried.
-// The webhook makes its request while it holds a database transaction open.
-const REQUEST_TIMEOUT_MS = 10_000;
-const MAX_NETWORK_RETRIES = 1;
+// The webhook makes its request while it holds a pool client, a lock and an open transaction,
+// so the request is short and not retried; Stripe delivers a failed event again later.
+const REQUEST_TIMEOUT_MS = 5_000;
+const MAX_NETWORK_RETRIES = 0;
 
 /** @returns {Stripe|null} a client for the configured account, or null when no key is set. */
 function stripeClient(env = process.env) {

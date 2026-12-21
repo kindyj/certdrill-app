@@ -23,15 +23,19 @@
 // the one fetched last. "Older" therefore means "fetched earlier", and an earlier fetch can
 // never be written after a later one.
 //
-// WHOSE SUBSCRIPTION. The user is found from our own users.id carried on the Stripe objects:
-// the subscription's metadata[USER_REFERENCE_METADATA_KEY], else, for checkout events, the
-// Checkout Session's client_reference_id, else the user already stored for the
-// subscription. The code that creates Checkout Sessions sets both of the first two.
+// WHOSE SUBSCRIPTION. A subscription is matched to a user by its own metadata: our users.id
+// in metadata[USER_REFERENCE_METADATA_KEY], which the code creating Checkout Sessions sets.
+//   - A subscription without that metadata is matched only if it is already stored, to the
+//     user stored for it.
+//   - A Checkout Session's client_reference_id is a cross-check: when present it must name
+//     the same user. It never matches a subscription on its own.
+//   - A subscription already stored for one user is never moved to another: metadata naming a
+//     different user is a mismatch.
 //   - A reference to a users row that does not exist yet fails the write, because the foreign
 //     key refuses it; the event is answered with an error, and Stripe retries it.
-//   - A subscription with no reference at all, or whose two references disagree, was not
-//     made by this app's checkout, and no retry would change that. Nothing is written and
-//     the event is answered as received.
+//   - A subscription that cannot be matched, or whose references disagree, is left alone:
+//     nothing is written, the event is logged and answered as received, since no retry would
+//     change it.
 
 const { listenForClientErrors } = require('./clientErrorListener');
 
@@ -67,10 +71,8 @@ async function isSubscribed(pool, userId) {
 // The events the webhook handles, and where each one names its subscription.
 const idOf = (value) => (typeof value === 'string' ? value : value?.id) || null;
 
-function fromCheckoutSession(session) {
-    if (session.mode !== 'subscription') return null;
-    return { subscriptionId: idOf(session.subscription), clientReferenceId: session.client_reference_id ?? null };
-}
+// Only a session in subscription mode has a subscription; any other names none.
+const fromCheckoutSession = (session) => ({ subscriptionId: idOf(session.subscription), clientReferenceId: session.client_reference_id ?? null });
 
 function fromInvoice(invoice) {
     // API versions from 2025-03-31 name the subscription under parent; older ones at the top level.
@@ -107,22 +109,32 @@ function parseUserId(value) {
     return id <= MAX_USER_ID ? id : null;
 }
 
+// A reference is present when it is set and not empty.
+const isPresent = (value) => value !== undefined && value !== null && value !== '';
+
 /**
- * The users.id the subscription belongs to.
+ * The users.id the subscription belongs to (see WHOSE SUBSCRIPTION above).
  * @param {number|null} storedUserId - the user already stored for this subscription, if any
- * @returns {{userId:number}|{error:'no_user_reference'|'user_reference_mismatch'}}
+ * @returns {{userId:number}|{error:'no_user_reference'|'invalid_user_reference'|'user_reference_mismatch'}}
  */
 function userReferenceOf(subscription, clientReferenceId, storedUserId) {
-    const fromMetadata = parseUserId(subscription.metadata?.[USER_REFERENCE_METADATA_KEY]);
-    const fromSession = parseUserId(clientReferenceId);
-    if (fromMetadata !== null && fromSession !== null && fromMetadata !== fromSession) {
+    const metadataValue = subscription.metadata?.[USER_REFERENCE_METADATA_KEY];
+    const fromMetadata = parseUserId(metadataValue);
+    if (isPresent(metadataValue) && fromMetadata === null) return { error: 'invalid_user_reference' };
+
+    const userId = fromMetadata ?? storedUserId;
+    if (userId === null) return { error: 'no_user_reference' };
+    if (storedUserId !== null && storedUserId !== userId) return { error: 'user_reference_mismatch' };
+    if (isPresent(clientReferenceId) && parseUserId(clientReferenceId) !== userId) {
         return { error: 'user_reference_mismatch' };
     }
-    const userId = fromMetadata ?? fromSession ?? storedUserId;
-    return userId === null ? { error: 'no_user_reference' } : { userId };
+    return { userId };
 }
 
-/** The latest current_period_end of the subscription's items, in Unix seconds, or null. */
+/**
+ * The latest current_period_end of the subscription's items, in Unix seconds, or null.
+ * A subscription whose items renew on different dates is paid up to the last of them.
+ */
 function currentPeriodEnd(subscription) {
     const ends = (subscription.items?.data ?? [])
         .map((item) => item.current_period_end)
@@ -169,9 +181,9 @@ const UPSERT_SUBSCRIPTION_SQL = `
  *     {result:'applied', subscriptionId:string, userId:number, status:string}
  *   | {result:'duplicate'}
  *   | {result:'ignored'}
- *   | {result:'unmatched', reason:'no_user_reference'|'user_reference_mismatch', subscriptionId:string}>}
+ *   | {result:'unmatched', reason:'no_user_reference'|'invalid_user_reference'|'user_reference_mismatch', subscriptionId:string}>}
  *   Only 'applied' writes anything. 'ignored' is an event that names no subscription;
- *   'unmatched' a subscription this app's checkout did not make.
+ *   'unmatched' a subscription that cannot be matched to a user.
  * @throws when the fetch from Stripe or a query fails, including a write for a user whose
  *   record does not exist yet; nothing is written.
  */
