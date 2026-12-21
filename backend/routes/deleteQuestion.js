@@ -5,6 +5,7 @@
  */
 
 const adminOnly = require('../middleware/adminOnly');
+const { listenForClientErrors } = require('../functions/clientErrorListener');
 
 function deleteQuestion(pool) {
     const router = require('express').Router({ mergeParams: true });
@@ -13,6 +14,7 @@ function deleteQuestion(pool) {
         const questionId = parseInt(req.params.questionId, 10);
 
         let client;
+        let detachErrorListener = () => {};
         try {
             client = await pool.connect();
         } catch (error) {
@@ -20,6 +22,7 @@ function deleteQuestion(pool) {
             return res.status(500).json({ success: false, message: 'Error deleting question' });
         }
         try {
+            detachErrorListener = listenForClientErrors(client, 'delete-question');
             await client.query('BEGIN');
             await client.query('DELETE FROM user_answers WHERE question_id = $1', [questionId]);
             const result = await client.query('DELETE FROM questions WHERE id = $1 RETURNING *', [questionId]);
@@ -48,6 +51,7 @@ function deleteQuestion(pool) {
                 error: error.message,
             });
         } finally {
+            detachErrorListener();
             client.release();
         }
     });

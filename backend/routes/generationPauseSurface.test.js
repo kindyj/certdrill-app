@@ -106,3 +106,21 @@ test('GET /api/daily-question tells the public homepage the truth', async () => 
         });
     } finally { await s.close(); }
 });
+
+test('GET /api/daily-question reports no daily generation while the scheduled cap is 0, or unparseable', async () => {
+    const s = await startServer();
+    const CAP = 'SCHEDULED_GENERATION_DAILY_CAP';
+    const before = process.env[CAP];
+    try {
+        await withPause(undefined, async () => {
+            for (const [value, expected] of [['0', true], ['not-a-number', true], ['1', false], [undefined, false]]) {
+                if (value === undefined) delete process.env[CAP]; else process.env[CAP] = value;
+                const r = await s.get('/api/daily-question');
+                assert.equal(r.body.generation_paused, expected, `cap ${value}`);
+            }
+        });
+    } finally {
+        if (before === undefined) delete process.env[CAP]; else process.env[CAP] = before;
+        await s.close();
+    }
+});
