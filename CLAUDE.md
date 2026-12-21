@@ -187,6 +187,18 @@ There is no unique constraint on `(user_id, question_id)`, and the study loop se
 
 Each `(user, question)` has a row in `user_question_srs`. Both study queries in `routes/questions.js` serve due questions first; a missing row means due now. `functions/srs.js` schedules on every answer and rating: wrong is due now, Low 1 day, Medium 3, High 7 then doubling to a cap of 180. Scheduling is best-effort, so a failure there never fails a recorded answer. Order comes from `next_review_at`; confidence is for display only.
 
+### Profile days are the user's local days
+
+`users.time_zone` holds the IANA zone name the browser reports. `GET /api/me` returns it (`timeZone`, null until saved), and `RolesContext` sends the browser's zone to `PUT /api/me/time-zone` when the two differ.
+
+- **Every day on the Profile page is a day in that zone:** study days, today's confidence, the streak, and the history chart's window and daily buckets, all through `localDate()` and `LOCAL_TODAY` in `routes/profile.js`. A user with no saved zone has UTC days. Past answers are counted in the user's current zone.
+- **`answered_at` is a timestamp without time zone holding UTC,** so it is read `AT TIME ZONE 'UTC'` before it is converted to the user's zone. Never use `CURRENT_DATE` or `DATE(answered_at)` on the Profile page; both follow the session's zone, not the user's.
+- **The route stores only a name listed in `pg_timezone_names`** (`functions/timeZoneNames.js`), so every stored name is a real zone and daylight saving comes from the database. The list is read once per process, because reading it opens every zone file.
+- **`CET`, `EET`, `MET` and `WET` are listed but refused.** `AT TIME ZONE` reads a name as an abbreviation before it looks for a zone, and these four are also fixed-offset abbreviations, so stored they would lose daylight saving. `functions/timeZoneNames.db.test.js` compares every listed name both ways and fails if that set changes. Which names a server lists depends on its time zone files: CI's Debian 13 image does not list these four (Debian moved them, with other old names, to the optional `tzdata-legacy` package), so a test about them must compare with what the server lists.
+- **Everything else stays on UTC days on purpose:** `checkQuota`'s daily count, the scheduled daily cap, admin costs and goal reminders.
+- **A test fixture writes `answered_at` as UTC wall time** (`NOW() AT TIME ZONE 'UTC'`, or an explicit UTC value). A bare `NOW()` stores the session zone's wall time, which fails on a database whose zone is not UTC whenever its date differs from UTC's.
+- Tests: `routes/profileLocalDays.db.test.js`, which runs under a session zone far from UTC so a query that falls back on the session's zone fails.
+
 ### Testing without a database
 
 - **To run shipped SQL,** shadow the real tables with same-named CTEs over a `VALUES` list and run the query text unchanged.

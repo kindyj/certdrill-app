@@ -43,10 +43,12 @@ function accuracyTier(pct) {
 const MIN_ANSWERED_FOR_FOCUS = 5;
 const FOCUS_AREA_COUNT = 3;
 
-// The window comes from the server, and the range is walked in UTC, because the history
-// rows are bucketed on the Postgres server's UTC date. Building the range from the
-// browser's local date instead — which is what this did before — shifts it by a day for
-// anyone far enough from UTC, and the seeded first point falls off the left edge.
+// The window comes from the server, as calendar dates in the time zone saved on the user
+// (UTC if none is saved yet), the same days the history rows are bucketed on. The range
+// is walked with UTC date arithmetic so those dates are never re-read in the browser's own
+// zone. Building the range from the browser's clock instead, which is what this did
+// before, can disagree with the server by a day (for example before the browser's zone
+// has been saved), and the seeded first point then falls off the left edge.
 const MAX_HISTORY_DAYS = 400; // belt-and-braces: never spin on a malformed window
 
 function buildDateRange(startStr, endStr) {
