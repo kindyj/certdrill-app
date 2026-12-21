@@ -282,3 +282,37 @@
 
     .navbar-btn-feedback { display: none; }
 }
+
+/* ── Install app: an entry in the phone and tablet menu only. Desktop browsers show
+      their own install button in the address bar. ── */
+.navbar-install-item { display: none; }
+
+@media (max-width: 1024px) {
+    .navbar-links .navbar-install-item { display: block; }
+
+    .navbar-links .navbar-install-btn {
+        box-sizing: border-box;
+        background: none;
+        border: none;
+        color: var(--color-accent);
+        font-family: 'Outfit', sans-serif;
+        text-align: left;
+        cursor: pointer;
+    }
+}
+
+/* ── Small phones ── */
+@media (max-width: 480px) {
+    .navbar-inner { padding: 0 12px; }
+
+    .navbar-logo { font-size: 14px; }
+
+    /* Admin, Profile and Sign Out stay in the bar; tighter padding keeps all three
+       inside a 360px screen. */
+    .navbar-auth .navbar-link,
+    .navbar-btn-signout {
+        padding: 6px 8px;
+    }
+
+    .navbar-btn-signin { padding: 6px 12px; }
+}
