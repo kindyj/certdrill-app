@@ -40,12 +40,12 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const [confidenceError, setConfidenceError] = useState(null);
   const [adminError, setAdminError] = useState(null);
 
-  // The question on screen. An answer is revealed only once its save succeeds, so a save
-  // that finishes after the learner has moved to another question must not reveal that one.
-  const shownQuestionIdRef = useRef(null);
-  useEffect(() => {
-    shownQuestionIdRef.current = currentQuestion ? currentQuestion.id : null;
-  }, [currentQuestion]);
+  // Goes up wherever the question on the card is replaced. A save that finishes after the
+  // learner has moved on, even to the same question loaded again, sees a different count
+  // and leaves the card alone.
+  const questionLoadRef = useRef(0);
+  // The list the confidence total was counted from.
+  const questionsRef = useRef(questions);
 
   useEffect(() => {
     if (similarity !== null && similarity >= 0.9) {
@@ -64,6 +64,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   };
 
   useEffect(() => {
+    questionLoadRef.current += 1;
+    questionsRef.current = questions;
     prefetchRef.current = null;
     if (questions && questions.length > 0) {
       setRandomQuestion(parseQuestion(questions[0]));
@@ -91,7 +93,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   }, [questions]);
 
   useEffect(() => {
-    if (selectedDomain) { setRandomQuestion(null); prefetchRef.current = null; }
+    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; }
   }, [selectedDomain]);
 
   if (!currentQuestion) {
@@ -264,23 +266,29 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setFlagText('');
   };
 
-  // The answer is revealed only after the server has recorded it. A failed save leaves
-  // the question unanswered with the Submit button in place, so the learner can retry.
+  // The answer is revealed only after the server has recorded it. A failed save, or one
+  // with no reply within 15 seconds, leaves the question unanswered with the Submit button
+  // in place, so the learner can retry.
   const sendAnswer = async () => {
+    const load = questionLoadRef.current;
     const question = currentQuestion;
     const answer = selectedAnswer;
     const isCorrect = answer === question.correct_answer;
     setAnswerSaving(true);
     setAnswerError(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     const result = await settleWrite(
       authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${question.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ answer, correct_answer: question.correct_answer, is_correct: isCorrect }),
+        signal: controller.signal,
       }),
       'Your answer was not saved.'
     );
-    if (shownQuestionIdRef.current !== question.id) return;
+    clearTimeout(timeoutId);
+    if (questionLoadRef.current !== load) return;
     setAnswerSaving(false);
     if (!result.ok) {
       setAnswerError(result.message);
@@ -290,26 +298,35 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setAnsweredCorrectly(isCorrect);
     setShowFurtherLearning(true);
     setLocalAnsweredIds(prev => new Set([...prev, question.id]));
-    setUserAnswerId(result.data?.userAnswerId ?? null);
+    setUserAnswerId(result.data.userAnswerId ?? null);
     triggerPrefetch();
   };
 
   const rateConfidence = async (confidenceValue) => {
+    const load = questionLoadRef.current;
+    const list = questionsRef.current;
+    const question = currentQuestion;
+    const confidence = parseInt(confidenceValue, 10);
     setConfidenceError(null);
     const result = await settleWrite(
-      authFetch(`${process.env.REACT_APP_API_URL}/api/confidence/${currentQuestion.id}`, {
+      authFetch(`${process.env.REACT_APP_API_URL}/api/confidence/${question.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userAnswerId, confidence: parseInt(confidenceValue, 10) }),
+        body: JSON.stringify({ userAnswerId, confidence }),
       }),
       'Your confidence rating was not saved.'
     );
+    // A saved rating counts toward this list's total even if the learner has moved on.
+    if (result.ok && questionsRef.current === list) {
+      setTotalConfidence(prev => prev - question.last_confidence + confidence);
+    }
+    // Whether it saved is shown only on the question it was for.
+    if (questionLoadRef.current !== load) return;
     if (!result.ok) {
       setConfidenceError(result.message);
       return;
     }
     setSubmittedConfidence(true);
-    setTotalConfidence(prev => prev - currentQuestion.last_confidence + parseInt(confidenceValue, 10));
   };
 
   const triggerPrefetch = () => {
@@ -329,6 +346,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   };
 
   const loadNewQuestion = () => {
+    questionLoadRef.current += 1;
     setRandomQuestion(null);
     setSelectedAnswer('');
     setIsAnswerVisible(false);
@@ -459,7 +477,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
           key={currentQuestion.id}
           correctAnswer={currentQuestion.correct_answer}
           onDone={(sim) => { setSimilarity(sim); setSentTypedAnswer(true); triggerPrefetch(); }}
-          disabled={isAnswerVisible}
+          disabled={isAnswerVisible || answerSaving}
         />
 
         {/* Radio options */}

@@ -24,10 +24,12 @@ function adviceFor(status, body) {
  * @param {string} failure  the first sentence the user sees when it fails,
  *   for example "Your answer was not saved."
  * @returns {Promise<object>} one of
- *   { ok: true,  status, data }           a 2xx response
- *   { ok: false, status, data, message }  any other status
+ *   { ok: true,  status, data }           a 2xx response; data is the parsed JSON body,
+ *                                         or {} when the body is not a JSON object, so a
+ *                                         caller can read fields from it
+ *   { ok: false, status, data, message }  any other status; data is the parsed JSON body,
+ *                                         or null when the body is not JSON
  *   { ok: false, status: null, data: null, message }  no response (network error, timeout)
- *   where data is the parsed JSON body, or null when the body is not JSON.
  */
 export async function settleWrite(request, failure) {
   let res;
@@ -38,6 +40,6 @@ export async function settleWrite(request, failure) {
     return { ok: false, status: null, data: null, message: `${failure} ${advice}` };
   }
   const data = await res.json().catch(() => null);
-  if (res.ok) return { ok: true, status: res.status, data };
+  if (res.ok) return { ok: true, status: res.status, data: data !== null && typeof data === 'object' ? data : {} };
   return { ok: false, status: res.status, data, message: `${failure} ${adviceFor(res.status, data)}` };
 }

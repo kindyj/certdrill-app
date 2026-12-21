@@ -10,9 +10,13 @@ test('a 2xx response is saved and carries the parsed body', async () => {
     .resolves.toEqual({ ok: true, status: 200, data: { message: 'Saved.' } });
 });
 
-test('a 2xx response whose body is not JSON is still saved', async () => {
+test('a 2xx response whose body is not a JSON object is still saved, with an empty object as its data', async () => {
   await expect(settleWrite(reply(204), FAILURE))
-    .resolves.toEqual({ ok: true, status: 204, data: null });
+    .resolves.toEqual({ ok: true, status: 204, data: {} });
+  for (const body of [null, 'Created', 42]) {
+    await expect(settleWrite(reply(200, body), FAILURE))
+      .resolves.toEqual({ ok: true, status: 200, data: {} });
+  }
 });
 
 test('a 500 is not saved, and the server error text is not shown', async () => {
