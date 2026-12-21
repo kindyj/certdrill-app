@@ -1,0 +1,368 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const { Pool } = require('pg');
+const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
+
+// What Stripe's events do to a user's subscription, through the real webhook and the real
+// SQL. These run against PostgreSQL (see ../functions/testDatabase.testutil.js) and are
+// skipped without one. Stripe itself is replaced by a stand-in whose subscriptions the
+// tests set; signatures are still checked by the SDK's own helper.
+
+// The stand-in SDK goes in before the router is loaded (see stripeWebhook.testutil.js).
+const {
+    installFakeStripe,
+    withStripeEnv,
+    nowSeconds,
+    makeEvent,
+    makeSubscription,
+    listen,
+    deliver,
+    get,
+    captureConsole,
+} = require('./stripeWebhook.testutil');
+const fakeStripe = installFakeStripe();
+const defaultRetrieve = fakeStripe.retrieve;
+const stripeWebhook = require('./stripeWebhook');
+const me = require('./me');
+const { isSubscribed, applyStripeEvent, ENTITLED_STATUSES, SUBSCRIPTION_LOCK_KEY } = require('../functions/stripeSubscriptions');
+
+const skip = databaseTestsSkipped();
+
+const LEARNER = 900101;
+const LEARNER_OID = 'dbtest-stripe-learner';
+const OTHER = 900102;
+const NOT_YET_SAVED = 900199;
+
+const FIXTURE = `
+  INSERT INTO users (id, azure_oid) VALUES (${LEARNER}, '${LEARNER_OID}'), (${OTHER}, 'dbtest-stripe-other');
+`;
+
+// Runs `fn` against the webhook and GET /api/me, mounted as server.js mounts them, on a
+// pool whose work is rolled back.
+async function withApp(fn) {
+    fakeStripe.subscriptions.clear();
+    fakeStripe.retrieved.length = 0;
+    fakeStripe.retrieve = defaultRetrieve;
+    await withStripeEnv(() => withRolledBackTransaction(async (pool) => {
+        await pool.query(FIXTURE);
+        const app = express();
+        app.use('/api/stripe/webhook', stripeWebhook(pool));
+        app.use(express.json());
+        app.use('/api', (req, _res, next) => { req.auth = { oid: req.headers['x-oid'] }; next(); });
+        app.use('/api', me(pool));
+        const server = await listen(app);
+        const helpers = {
+            pool,
+            send: (event) => deliver(server.port, event),
+            plan: async (oid = LEARNER_OID) => {
+                const res = await get(server.port, '/api/me', oid);
+                assert.equal(res.status, 200);
+                return res.body.plan;
+            },
+            row: async (subscriptionId) => (await pool.query(
+                `SELECT user_id, stripe_customer_id, status, price_id, cancel_at_period_end,
+                        EXTRACT(EPOCH FROM current_period_end)::bigint AS current_period_end,
+                        EXTRACT(EPOCH FROM cancel_at)::bigint AS cancel_at
+                 FROM stripe_subscriptions WHERE id = $1`, [subscriptionId])).rows[0],
+            recorded: async (eventId) => (await pool.query('SELECT 1 FROM stripe_events WHERE id = $1', [eventId])).rowCount === 1,
+            subscriptionCount: async () => Number((await pool.query(
+                'SELECT COUNT(*) AS n FROM stripe_subscriptions WHERE user_id = ANY($1)', [[LEARNER, OTHER, NOT_YET_SAVED]])).rows[0].n),
+        };
+        try {
+            await fn(helpers);
+        } finally {
+            await server.close();
+        }
+    }));
+}
+
+// Stripe's side: what subscriptions.retrieve returns for `id` from now on.
+const stripeHas = (id, fields) => fakeStripe.subscriptions.set(id, makeSubscription(id, fields));
+
+const checkoutSession = (subscription, clientReferenceId = String(LEARNER), mode = 'subscription') => ({
+    id: `cs_test_${subscription}`, object: 'checkout.session', mode, subscription, client_reference_id: clientReferenceId,
+});
+const invoiceFor = (subscription) => ({ id: `in_test_${subscription}`, object: 'invoice', parent: { type: 'subscription_details', subscription_details: { subscription } } });
+const subscriptionPayload = (subscription, status = 'active') => ({ id: subscription, object: 'subscription', status });
+
+test('a signed checkout event moves a user to subscribed and a cancellation moves them back', { skip }, () => withApp(async ({ send, plan, row }) => {
+    assert.equal(await plan(), 'free');
+
+    const periodEnd = nowSeconds() + 30 * 86400;
+    stripeHas('sub_test_main', { userId: LEARNER, customer: 'cus_test_main', price: 'price_test_annual', periodEnd });
+    const completed = await send(makeEvent('evt_test_completed', 'checkout.session.completed', checkoutSession('sub_test_main')));
+    assert.equal(completed.status, 200);
+    assert.deepEqual(fakeStripe.retrieved, ['sub_test_main'], 'the subscription is fetched from the (stand-in) SDK');
+    assert.deepEqual(await row('sub_test_main'), {
+        user_id: LEARNER, stripe_customer_id: 'cus_test_main', status: 'active', price_id: 'price_test_annual',
+        cancel_at_period_end: false, current_period_end: String(periodEnd), cancel_at: null,
+    });
+    assert.equal(await plan(), 'subscribed');
+
+    stripeHas('sub_test_main', { userId: LEARNER, customer: 'cus_test_main', status: 'canceled', periodEnd });
+    const deleted = await send(makeEvent('evt_test_deleted', 'customer.subscription.deleted', subscriptionPayload('sub_test_main', 'canceled')));
+    assert.equal(deleted.status, 200);
+    assert.equal((await row('sub_test_main')).status, 'canceled');
+    assert.equal(await plan(), 'free');
+}));
+
+test('each handled event type stores the subscription it names', { skip }, () => withApp(async ({ send, row }) => {
+    const cases = [
+        ['checkout.session.completed', (sub) => checkoutSession(sub), 'active'],
+        ['checkout.session.async_payment_succeeded', (sub) => checkoutSession(sub), 'active'],
+        ['checkout.session.async_payment_failed', (sub) => checkoutSession(sub), 'incomplete'],
+        ['invoice.paid', invoiceFor, 'active'],
+        ['invoice.payment_failed', invoiceFor, 'past_due'],
+        // An invoice from an API version before 2025-03-31 names it at the top level.
+        ['invoice.paid', (sub) => ({ id: `in_test_${sub}`, object: 'invoice', subscription: sub }), 'active'],
+        ['customer.subscription.updated', (sub) => subscriptionPayload(sub), 'active'],
+        ['customer.subscription.deleted', (sub) => subscriptionPayload(sub), 'canceled'],
+    ];
+    for (const [index, [type, payloadFor, status]] of cases.entries()) {
+        const sub = `sub_test_type_${index}`;
+        stripeHas(sub, { userId: LEARNER, status });
+        const res = await send(makeEvent(`evt_test_type_${index}`, type, payloadFor(sub)));
+        assert.equal(res.status, 200, type);
+        assert.equal((await row(sub))?.status, status, `${type} stores the fetched subscription`);
+    }
+}));
+
+test('the stored state is the fetched subscription, not the event payload', { skip }, () => withApp(async ({ send, row }) => {
+    stripeHas('sub_test_fetched', { userId: LEARNER, status: 'past_due' });
+    await send(makeEvent('evt_test_payload', 'customer.subscription.updated', subscriptionPayload('sub_test_fetched', 'active')));
+    assert.equal((await row('sub_test_fetched')).status, 'past_due');
+}));
+
+test('a checkout that is not a subscription, and an unhandled event, are answered and change nothing', { skip }, () => withApp(async ({ send, recorded, subscriptionCount }) => {
+    const payment = await send(makeEvent('evt_test_payment', 'checkout.session.completed', checkoutSession(null, String(LEARNER), 'payment')));
+    assert.equal(payment.status, 200);
+    const other = await send(makeEvent('evt_test_other', 'invoice.created', invoiceFor('sub_test_unhandled')));
+    assert.equal(other.status, 200);
+    assert.deepEqual(fakeStripe.retrieved, []);
+    assert.equal(await subscriptionCount(), 0);
+    assert.equal(await recorded('evt_test_payment'), false);
+    assert.equal(await recorded('evt_test_other'), false);
+}));
+
+test('a redelivered event changes nothing', { skip }, () => withApp(async ({ send, row, pool }) => {
+    stripeHas('sub_test_dup', { userId: LEARNER, status: 'active' });
+    const event = makeEvent('evt_test_dup', 'invoice.paid', invoiceFor('sub_test_dup'));
+    assert.equal((await send(event)).status, 200);
+    assert.equal((await row('sub_test_dup')).status, 'active');
+
+    // Stripe's state moves on, and the same event arrives again.
+    stripeHas('sub_test_dup', { userId: LEARNER, status: 'past_due' });
+    const again = await send(event);
+    assert.equal(again.status, 200);
+    assert.deepEqual(fakeStripe.retrieved, ['sub_test_dup'], 'the redelivery fetches nothing');
+    assert.equal((await row('sub_test_dup')).status, 'active', 'and writes nothing');
+    const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM stripe_events WHERE id = $1', ['evt_test_dup']);
+    assert.equal(rows[0].n, 1);
+
+    // A new event for the subscription still applies.
+    assert.equal((await send(makeEvent('evt_test_dup_next', 'invoice.payment_failed', invoiceFor('sub_test_dup')))).status, 200);
+    assert.equal((await row('sub_test_dup')).status, 'past_due');
+}));
+
+test('an older event delivered after a newer one cannot put back the older state', { skip }, () => withApp(async ({ send, row, plan }) => {
+    const created = nowSeconds();
+    stripeHas('sub_test_order', { userId: LEARNER, status: 'canceled' });
+    // The cancellation arrives first; the renewal that preceded it arrives late.
+    assert.equal((await send(makeEvent('evt_test_newer', 'customer.subscription.deleted', subscriptionPayload('sub_test_order', 'canceled'), created))).status, 200);
+    assert.equal((await send(makeEvent('evt_test_older', 'customer.subscription.updated', subscriptionPayload('sub_test_order', 'active'), created - 60))).status, 200);
+    assert.equal((await send(makeEvent('evt_test_older_invoice', 'invoice.paid', invoiceFor('sub_test_order'), created - 60))).status, 200);
+    assert.equal((await row('sub_test_order')).status, 'canceled');
+    assert.equal(await plan(), 'free');
+}));
+
+test('an event that arrives before the user\'s record is saved is answered with an error and applied on retry', { skip }, () => withApp(async ({ send, row, recorded, pool }) => {
+    stripeHas('sub_test_early', { userId: NOT_YET_SAVED, status: 'active' });
+    const event = makeEvent('evt_test_early', 'checkout.session.completed', checkoutSession('sub_test_early', String(NOT_YET_SAVED)));
+    const first = await send(event);
+    assert.equal(first.status, 500, 'an error status, so Stripe delivers it again');
+    assert.equal(await row('sub_test_early'), undefined);
+    assert.equal(await recorded('evt_test_early'), false, 'the event is not marked processed');
+
+    await pool.query("INSERT INTO users (id, azure_oid) VALUES ($1, 'dbtest-stripe-late')", [NOT_YET_SAVED]);
+    const retry = await send(event);
+    assert.equal(retry.status, 200);
+    assert.equal((await row('sub_test_early')).user_id, NOT_YET_SAVED);
+    assert.equal(await recorded('evt_test_early'), true);
+    assert.equal(await isSubscribed(pool, NOT_YET_SAVED), true);
+}));
+
+test('when the fetch from Stripe fails nothing is written, the error is logged without its message, and the retry applies', { skip }, () => withApp(async ({ send, row, recorded }) => {
+    stripeHas('sub_test_fetch', { userId: LEARNER, status: 'active' });
+    const RealStripe = require('stripe');
+    fakeStripe.retrieve = async () => {
+        throw new RealStripe.errors.StripeAPIError({ message: 'upstream detail MASKED', statusCode: 500, requestId: 'req_test_fetch' });
+    };
+    const event = makeEvent('evt_test_fetch', 'customer.subscription.updated', subscriptionPayload('sub_test_fetch'));
+    let res;
+    const lines = await captureConsole(async () => { res = await send(event); });
+    assert.equal(res.status, 500);
+    assert.equal(await row('sub_test_fetch'), undefined);
+    assert.equal(await recorded('evt_test_fetch'), false);
+    assert.ok(lines.some((line) => line.includes('req_test_fetch')), 'the failure is logged');
+    assert.ok(!lines.join('\n').includes('MASKED'), 'without the error\'s message');
+
+    fakeStripe.retrieve = defaultRetrieve;
+    assert.equal((await send(event)).status, 200);
+    assert.equal((await row('sub_test_fetch')).status, 'active');
+}));
+
+test('a subscription cancelled at period end keeps the plan until the period ends', { skip }, () => withApp(async ({ send, row, plan, pool }) => {
+    const periodEnd = nowSeconds() + 10 * 86400;
+    stripeHas('sub_test_period', { userId: LEARNER, status: 'active', cancelAtPeriodEnd: true, periodEnd });
+    assert.equal((await send(makeEvent('evt_test_period', 'customer.subscription.updated', subscriptionPayload('sub_test_period')))).status, 200);
+    assert.equal((await row('sub_test_period')).cancel_at_period_end, true);
+    assert.equal(await plan(), 'subscribed', 'paid up to the end of the period');
+
+    // Once the period has ended the plan ends, even before Stripe's deletion event arrives.
+    await pool.query("UPDATE stripe_subscriptions SET current_period_end = NOW() - INTERVAL '1 minute' WHERE id = 'sub_test_period'");
+    assert.equal(await plan(), 'free');
+
+    // And the deletion event, when it comes, records the end.
+    stripeHas('sub_test_period', { userId: LEARNER, status: 'canceled', cancelAtPeriodEnd: true, periodEnd: nowSeconds() - 60 });
+    assert.equal((await send(makeEvent('evt_test_period_end', 'customer.subscription.deleted', subscriptionPayload('sub_test_period', 'canceled')))).status, 200);
+    assert.equal((await row('sub_test_period')).status, 'canceled');
+    assert.equal(await plan(), 'free');
+}));
+
+test('a cancellation scheduled with cancel_at ends the plan at that time', { skip }, () => withApp(async ({ send, row, plan }) => {
+    const cancelAt = nowSeconds() + 5 * 86400;
+    stripeHas('sub_test_cancel_at', { userId: LEARNER, status: 'active', cancelAt });
+    assert.equal((await send(makeEvent('evt_test_cancel_at', 'customer.subscription.updated', subscriptionPayload('sub_test_cancel_at')))).status, 200);
+    assert.equal((await row('sub_test_cancel_at')).cancel_at, String(cancelAt));
+    assert.equal((await row('sub_test_cancel_at')).cancel_at_period_end, false);
+    assert.equal(await plan(), 'subscribed');
+
+    stripeHas('sub_test_cancel_at', { userId: LEARNER, status: 'active', cancelAt: nowSeconds() - 60 });
+    assert.equal((await send(makeEvent('evt_test_cancel_at_2', 'customer.subscription.updated', subscriptionPayload('sub_test_cancel_at')))).status, 200);
+    assert.equal(await plan(), 'free', 'past its cancel_at, a subscription Stripe still reports as active gives no plan');
+}));
+
+test('a subscription with no user reference, or with two that disagree, is not applied', { skip }, () => withApp(async ({ send, recorded, subscriptionCount }) => {
+    stripeHas('sub_test_foreign', {});
+    const foreign = await send(makeEvent('evt_test_foreign', 'customer.subscription.updated', subscriptionPayload('sub_test_foreign')));
+    assert.equal(foreign.status, 200, 'answered, since no retry could change it');
+
+    stripeHas('sub_test_mismatch', { userId: LEARNER });
+    const mismatch = await send(makeEvent('evt_test_mismatch', 'checkout.session.completed', checkoutSession('sub_test_mismatch', String(OTHER))));
+    assert.equal(mismatch.status, 200);
+
+    stripeHas('sub_test_garbled', { userId: 'not-a-user-id' });
+    const garbled = await send(makeEvent('evt_test_garbled', 'customer.subscription.updated', subscriptionPayload('sub_test_garbled')));
+    assert.equal(garbled.status, 200);
+
+    assert.equal(await subscriptionCount(), 0);
+    for (const id of ['evt_test_foreign', 'evt_test_mismatch', 'evt_test_garbled']) assert.equal(await recorded(id), false, id);
+}));
+
+test('the session\'s reference is used when the subscription has none, and later events find the stored user', { skip }, () => withApp(async ({ send, row }) => {
+    stripeHas('sub_test_session_ref', { status: 'active' });
+    assert.equal((await send(makeEvent('evt_test_ref_1', 'checkout.session.completed', checkoutSession('sub_test_session_ref', String(OTHER))))).status, 200);
+    assert.equal((await row('sub_test_session_ref')).user_id, OTHER);
+
+    stripeHas('sub_test_session_ref', { status: 'canceled' });
+    assert.equal((await send(makeEvent('evt_test_ref_2', 'customer.subscription.deleted', subscriptionPayload('sub_test_session_ref', 'canceled')))).status, 200);
+    assert.deepEqual([(await row('sub_test_session_ref')).user_id, (await row('sub_test_session_ref')).status], [OTHER, 'canceled']);
+}));
+
+test('isSubscribed holds only for an active or trialing subscription whose period has not ended', { skip }, () => withApp(async ({ pool }) => {
+    const insert = (id, user, status, periodEnd = "NOW() + INTERVAL '1 day'", cancelAt = 'NULL') => pool.query(
+        `INSERT INTO stripe_subscriptions (id, user_id, stripe_customer_id, status, current_period_end, cancel_at)
+         VALUES ($1, $2, 'cus_test_status', $3, ${periodEnd}, ${cancelAt})`, [id, user, status]);
+    const clear = () => pool.query('DELETE FROM stripe_subscriptions WHERE user_id = ANY($1)', [[LEARNER, OTHER]]);
+
+    const statuses = ['incomplete', 'incomplete_expired', 'trialing', 'active', 'past_due', 'canceled', 'unpaid', 'paused'];
+    for (const status of statuses) {
+        await insert(`sub_test_status_${status}`, LEARNER, status);
+        assert.equal(await isSubscribed(pool, LEARNER), ENTITLED_STATUSES.includes(status), status);
+        await clear();
+    }
+    assert.deepEqual([...ENTITLED_STATUSES].sort(), ['active', 'trialing']);
+
+    await insert('sub_test_ended', LEARNER, 'active', "NOW() - INTERVAL '1 second'");
+    assert.equal(await isSubscribed(pool, LEARNER), false, 'period ended');
+    await clear();
+    await insert('sub_test_no_period', LEARNER, 'active', 'NULL');
+    assert.equal(await isSubscribed(pool, LEARNER), false, 'no period recorded');
+    await clear();
+    await insert('sub_test_cancelled_at', LEARNER, 'active', "NOW() + INTERVAL '1 day'", "NOW() - INTERVAL '1 second'");
+    assert.equal(await isSubscribed(pool, LEARNER), false, 'cancel_at passed');
+    await clear();
+
+    await insert('sub_test_old', LEARNER, 'canceled');
+    await insert('sub_test_new', LEARNER, 'active');
+    assert.equal(await isSubscribed(pool, LEARNER), true, 'one current subscription among several is enough');
+    assert.equal(await isSubscribed(pool, OTHER), false, 'another user\'s subscription does not count');
+}));
+
+// Two events for one subscription at once need two real connections, which a rolled-back
+// transaction cannot give, so this test commits its rows and removes them afterwards.
+const CONCURRENT_USER = 910001;
+const CONCURRENT_SUB = 'sub_test_concurrent';
+const CONCURRENT_EVENTS = ['evt_test_concurrent_1', 'evt_test_concurrent_2'];
+
+test('two events for one subscription processed at once store the state fetched last', { skip }, async () => {
+    const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 4 });
+    const cleanUp = async () => {
+        await pool.query('DELETE FROM stripe_events WHERE id = ANY($1)', [CONCURRENT_EVENTS]);
+        await pool.query('DELETE FROM stripe_subscriptions WHERE id = $1', [CONCURRENT_SUB]);
+        await pool.query('DELETE FROM users WHERE id = $1', [CONCURRENT_USER]);
+    };
+    try {
+        await cleanUp();
+        await pool.query("INSERT INTO users (id, azure_oid) VALUES ($1, 'dbtest-stripe-concurrent')", [CONCURRENT_USER]);
+
+        // The first event's fetch is held open until the second event has had its chance
+        // to run; by then Stripe's state has moved on, and the second fetch sees it.
+        let fetches = 0;
+        let releaseFirstFetch;
+        const firstFetchHeld = new Promise((resolve) => { releaseFirstFetch = resolve; });
+        let firstFetchStarted;
+        const firstFetchBegan = new Promise((resolve) => { firstFetchStarted = resolve; });
+        const stripe = {
+            subscriptions: {
+                retrieve: async (id) => {
+                    fetches += 1;
+                    if (fetches === 1) {
+                        firstFetchStarted();
+                        await firstFetchHeld;
+                        return makeSubscription(id, { userId: CONCURRENT_USER, status: 'active' });
+                    }
+                    return makeSubscription(id, { userId: CONCURRENT_USER, status: 'canceled' });
+                },
+            },
+        };
+
+        const first = applyStripeEvent(pool, stripe, makeEvent(CONCURRENT_EVENTS[0], 'invoice.paid', invoiceFor(CONCURRENT_SUB)));
+        await firstFetchBegan;
+        const second = applyStripeEvent(pool, stripe, makeEvent(CONCURRENT_EVENTS[1], 'customer.subscription.deleted', subscriptionPayload(CONCURRENT_SUB, 'canceled')));
+        let secondSettled = false;
+        second.then(() => { secondSettled = true; }, () => { secondSettled = true; });
+
+        // Wait until the second event is queued behind the first, or has finished without waiting.
+        let secondWaited = false;
+        for (const deadline = Date.now() + 5000; !secondSettled && Date.now() < deadline;) {
+            const { rows } = await pool.query(
+                "SELECT COUNT(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND classid = $1::oid AND objsubid = 2 AND NOT granted",
+                [SUBSCRIPTION_LOCK_KEY]);
+            if (rows[0].n > 0) { secondWaited = true; break; }
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        releaseFirstFetch();
+        const outcomes = await Promise.all([first, second]);
+
+        assert.deepEqual(outcomes.map((o) => o.result), ['applied', 'applied']);
+        const { rows } = await pool.query('SELECT status FROM stripe_subscriptions WHERE id = $1', [CONCURRENT_SUB]);
+        assert.equal(rows[0].status, 'canceled', 'the state fetched last is the state stored');
+        assert.ok(secondWaited, 'the second event waited for the first to finish');
+        assert.equal(fetches, 2);
+    } finally {
+        await cleanUp();
+        await pool.end();
+    }
+});

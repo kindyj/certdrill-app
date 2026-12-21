@@ -138,6 +138,18 @@ Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimi
 - **The two admin limiters are plain `rateLimit()` and keep every admitted hit,** because their paid call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
 - **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
 
+### Subscriptions: Stripe's webhook and `isSubscribed`
+
+Stripe tells the app about subscriptions through `POST /api/stripe/webhook` (`routes/stripeWebhook.js`); the app asks whether a user pays through `isSubscribed(pool, userId)` (`functions/stripeSubscriptions.js`), which is also what `GET /api/me` reports as `plan: 'subscribed' | 'free'`. Gate paid features on `isSubscribed`, never on a status read straight from the tables.
+
+- **The webhook is mounted in `server.js` before `express.json()` and before auth,** because its signature covers the raw body and Stripe sends no token. `routes/stripeWebhook.test.js` runs `server.js`'s own lines to hold that order; do not move `express.json()` above it.
+- **With `STRIPE_SECRET_KEY` or `STRIPE_WEBHOOK_SECRET` unset the webhook answers 503 and every plan is `free`.** Both are read at call time (`functions/stripeClient.js`). They, the request body and a Stripe error's message are never logged; log a Stripe error with `describeStripeError`.
+- **An event stores the subscription as fetched from Stripe, never its payload,** in one transaction that also records the event id in `stripe_events` and holds a per-subscription advisory lock (`pg_advisory_xact_lock(4128, hashtext(id))`) from before the fetch to the commit. A redelivered event changes nothing, and of two events for one subscription the later fetch is the one stored. An event's `created` is not used for ordering.
+- **A user is matched by our `users.id`,** carried as the subscription's `metadata.user_id` and the Checkout Session's `client_reference_id`; the checkout must set both. A reference to a user whose record does not exist yet answers 500 so Stripe retries; a subscription with no reference answers 200 and writes nothing.
+- **`stripe_subscriptions` has one row per Stripe subscription,** not per user. `current_period_end` is the latest of the subscription's items (the API versions used here carry the period on items). `cancel_at` is stored as well as `cancel_at_period_end`, because a cancellation in flexible billing mode sets only `cancel_at`.
+- **The client pins the API version the installed SDK was built for** (`STRIPE_API_VERSION`); `functions/stripeClient.test.js` fails when an SDK upgrade changes it, so the fields read are checked against Stripe's changelog before the pin moves.
+- **Tests replace the SDK with `routes/stripeWebhook.testutil.js`'s stand-in,** installed before the router is required; it keeps the SDK's own signature helpers. The SQL is tested in `routes/stripeWebhook.db.test.js`, including one test that commits rows to get two real connections.
+
 ### Feedback is also the admin alert queue
 
 Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every other `type` (`question_flag`, `question_validity`, `video_rating`, `topic_validation`, `new_topic`) is written by the server and never through that route, which is why the route accepts only the three user types.

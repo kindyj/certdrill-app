@@ -54,6 +54,7 @@ const generateNearCompleteQuestion = require('./functions/generateNearCompleteQu
 const generateLowestCountQuestion = require('./functions/generateLowestCountQuestion');
 const validateTopic = require('./functions/validateTopic');
 const sendDailyReminders = require('./functions/sendDailyReminders');
+const stripeWebhook = require('./routes/stripeWebhook');
 
 // AI rate limiters live in middleware/aiLimiters.js so they can be unit-tested with
 // a real 429 assertion — server.js calls app.listen() on require and can never be
@@ -62,13 +63,6 @@ const sendDailyReminders = require('./functions/sendDailyReminders');
 // Express app setup
 const app = express();
 app.set('trust proxy', 1); // Azure App Service sits behind a reverse proxy
-app.use(express.json());
-app.use(cors({
-    origin: process.env.ALLOWED_ORIGINS?.split(',').map(o => o.trim()) || ['http://localhost:3000'],
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-}));
 
 // PostgreSQL connection pool
 const pool = new Pool({
@@ -94,6 +88,18 @@ pool.query('SELECT NOW()', (err, res) => {
     if (err) console.error('Error connecting to the database:', err);
     else console.log('Connected to the database at:', res.rows[0].now);
 });
+
+// Stripe's webhook. Mounted before express.json(), because its signature covers the raw
+// body, and before the auth middleware, because Stripe sends no user token.
+app.use('/api/stripe/webhook', stripeWebhook(pool));
+
+app.use(express.json());
+app.use(cors({
+    origin: process.env.ALLOWED_ORIGINS?.split(',').map(o => o.trim()) || ['http://localhost:3000'],
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+}));
 
 // Schema-drift check at boot — issues #115 / #116. Loudest possible warning that this
 // build shipped ahead of its migration. Best-effort: never let it stop the server.
