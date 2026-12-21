@@ -36,6 +36,7 @@ function PrivacyPage() {
                         <li>Sign-in data (your account details and tokens), kept by the Microsoft sign-in library in local storage so you stay signed in. It is encrypted with a key held in a cookie that browsers normally remove when you close them; once that cookie is gone, the stored sign-in data is cleared the next time the site loads. It is also removed when you sign out. While you are signing in, the library keeps temporary state in session storage.</li>
                         <li>Your display settings, in local storage: theme, page scale, and whether the study sidebar is collapsed.</li>
                         <li>The domain, group and topic you last selected, in local storage, so the Study page reopens where you left off.</li>
+                        <li>Whether you turned down the offer to install the app, in local storage, so it is not offered again on this browser.</li>
                         <li>Cookies or storage set by Application Insights, as described under Usage data.</li>
                     </ul>
                     <p>The site also keeps a cached copy of its own pages and files in your browser so it loads faster; it does not cache data requests to our servers.</p>

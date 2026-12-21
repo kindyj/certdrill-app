@@ -10,11 +10,10 @@ import { createInstallPrompt, INSTALL_DISMISSED_KEY } from '../hooks/useInstallP
 // Tells React these tests drive updates through act().
 window.IS_REACT_ACT_ENVIRONMENT = true;
 
-// A stand-in for the browser window: an event target with the two checks the store makes
-// to tell whether the site is already running as the installed app.
+// A stand-in for the browser window: an event target with the display-mode query the
+// store uses to tell whether the site is already running as the installed app.
 function fakeWindow({ standalone = false } = {}) {
   const win = new EventTarget();
-  win.navigator = {};
   win.matchMedia = (query) => ({ matches: standalone && query === '(display-mode: standalone)' });
   return win;
 }
@@ -97,6 +96,10 @@ test('pressing it opens the install dialog once, closes the menu, and accepting 
   expect(onSelect).toHaveBeenCalledTimes(1);
   expect(button()).toBeNull();
   expect(store.getState()).toBe('installed');
+
+  // The event has been used; asking again does not reopen the dialog.
+  await act(() => store.prompt());
+  expect(e.prompt).toHaveBeenCalledTimes(1);
 });
 
 test('declining the dialog hides it and keeps it hidden on the next visit', async () => {
@@ -152,9 +155,67 @@ test('offers it again if the browser could not open the dialog and sends a new e
   failing.prompt = jest.fn(() => Promise.reject(new Error('not allowed')));
   act(() => { win.dispatchEvent(failing); });
 
-  await click();
+  // The button does not wait for the dialog, so a refusal must settle quietly rather than
+  // reach the page as an unhandled rejection.
+  await act(async () => {
+    await expect(store.prompt()).resolves.toBeUndefined();
+  });
+  expect(failing.prompt).toHaveBeenCalledTimes(1);
   expect(button()).toBeNull();
 
   act(() => { win.dispatchEvent(installEvent('accepted')); });
   expect(button()).not.toBeNull();
+});
+
+const blockedStorage = {
+  getItem() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+  setItem() { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); },
+};
+
+test.each([
+  ['throws on every read and write', blockedStorage],
+  ['is turned off (null)', null],
+])('works where browser storage %s: offered, and a decline hides it for the rest of the visit', async (_, storage) => {
+  const win = fakeWindow();
+  const store = createInstallPrompt(win, storage);
+  render(store);
+  act(() => { win.dispatchEvent(installEvent('dismissed')); });
+  expect(button()).not.toBeNull();
+
+  await click();
+
+  expect(button()).toBeNull();
+  expect(store.getState()).toBe('dismissed');
+  act(() => { win.dispatchEvent(installEvent('accepted')); });
+  expect(button()).toBeNull();
+});
+
+// NavBar renders the entry with no store, so it uses the one the module creates on the
+// real window when it loads.
+describe('the page store', () => {
+  beforeEach(() => {
+    window.matchMedia = () => ({ matches: false }); // jsdom has no matchMedia
+  });
+
+  afterEach(() => {
+    delete window.matchMedia;
+    window.localStorage.clear();
+  });
+
+  test('the browser event on window offers the entry, and a decline is kept in localStorage', async () => {
+    act(() => root.render(<InstallAppItem />));
+    expect(button()).toBeNull();
+
+    const e = installEvent('dismissed');
+    act(() => { window.dispatchEvent(e); });
+
+    expect(e.defaultPrevented).toBe(true);
+    expect(button()).not.toBeNull();
+
+    await click();
+
+    expect(e.prompt).toHaveBeenCalledTimes(1);
+    expect(button()).toBeNull();
+    expect(window.localStorage.getItem(INSTALL_DISMISSED_KEY)).toBe('1');
+  });
 });

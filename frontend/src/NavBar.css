@@ -308,10 +308,10 @@
     .navbar-logo { font-size: 14px; }
 
     /* Admin, Profile and Sign Out stay in the bar; tighter padding keeps all three
-       inside a 360px screen. */
+       inside a 320px screen. */
     .navbar-auth .navbar-link,
     .navbar-btn-signout {
-        padding: 6px 8px;
+        padding: 6px;
     }
 
     .navbar-btn-signin { padding: 6px 12px; }

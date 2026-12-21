@@ -13,9 +13,8 @@ function subscribe(callback) {
   };
 }
 
-const getSnapshot = () => navigator.onLine !== false;
-const getServerSnapshot = () => true;
+const getSnapshot = () => navigator.onLine;
 
 export function useOnlineStatus() {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot);
 }

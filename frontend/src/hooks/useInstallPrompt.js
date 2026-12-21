@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 
 // Offers "Install app" when the browser says CertDrill can be installed.
 //
@@ -12,21 +12,17 @@ import { useCallback, useSyncExternalStore } from 'react';
 //   unavailable  no event yet, or the event has been used
 //   available    an event is held and can be prompted
 //   dismissed    the user declined the install dialog; remembered in localStorage
-//   installed    running as the installed app, or installed during this visit
+//   installed    installed during this visit
 
 export const INSTALL_DISMISSED_KEY = 'install-prompt-dismissed';
 
-function isRunningInstalled(win) {
-  if (win.navigator && win.navigator.standalone === true) return true; // iOS
-  return typeof win.matchMedia === 'function'
-    && win.matchMedia('(display-mode: standalone)').matches;
-}
-
+// `storage` is null where the browser has storage turned off, and throws on use where it
+// blocks it (some private modes). Either way a decline is remembered for this visit only.
 function readDismissed(storage) {
   try {
     return storage.getItem(INSTALL_DISMISSED_KEY) === '1';
   } catch {
-    return false; // storage blocked: treat as not dismissed
+    return false;
   }
 }
 
@@ -34,19 +30,16 @@ function writeDismissed(storage) {
   try {
     storage.setItem(INSTALL_DISMISSED_KEY, '1');
   } catch {
-    // storage blocked: the dismissal lasts for this visit only
+    // remembered for this visit only, by the 'dismissed' state
   }
 }
 
 export function createInstallPrompt(win, storage) {
   let deferred = null;
-  let state = isRunningInstalled(win)
-    ? 'installed'
-    : readDismissed(storage) ? 'dismissed' : 'unavailable';
+  let state = readDismissed(storage) ? 'dismissed' : 'unavailable';
   const listeners = new Set();
 
   const set = (next) => {
-    if (next === state) return;
     state = next;
     listeners.forEach((l) => l());
   };
@@ -54,13 +47,11 @@ export function createInstallPrompt(win, storage) {
   win.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferred = e;
-    if (state === 'unavailable') set('available');
+    const runningInstalled = win.matchMedia('(display-mode: standalone)').matches;
+    if (state === 'unavailable' && !runningInstalled) set('available');
   });
 
-  win.addEventListener('appinstalled', () => {
-    deferred = null;
-    set('installed');
-  });
+  win.addEventListener('appinstalled', () => set('installed'));
 
   return {
     getState: () => state,
@@ -68,12 +59,11 @@ export function createInstallPrompt(win, storage) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    // Opens the browser's install dialog. An event can be prompted only once, so it is
-    // released before the dialog opens.
+    // Opens the browser's install dialog. An event can be prompted only once, so the
+    // state leaves 'available' before the dialog opens.
     async prompt() {
-      if (state !== 'available' || !deferred) return;
+      if (state !== 'available') return;
       const e = deferred;
-      deferred = null;
       set('unavailable');
       try {
         await e.prompt();
@@ -91,26 +81,21 @@ export function createInstallPrompt(win, storage) {
   };
 }
 
+// Reading window.localStorage throws where the browser blocks storage for the site.
 function defaultStorage() {
   try {
     return window.localStorage;
   } catch {
-    return { getItem: () => null, setItem: () => {} };
+    return null;
   }
 }
 
 // One store for the page, created when this module loads. The browser can fire the event
 // before React has rendered (index.js waits for MSAL first), so the listener must already
 // be there.
-export const installPrompt = typeof window === 'undefined'
-  ? null
-  : createInstallPrompt(window, defaultStorage());
-
-const noStore = { getState: () => 'unavailable', subscribe: () => () => {}, prompt: async () => {} };
+export const installPrompt = createInstallPrompt(window, defaultStorage());
 
 export function useInstallPrompt(store = installPrompt) {
-  const s = store || noStore;
-  const state = useSyncExternalStore(s.subscribe, s.getState, () => 'unavailable');
-  const promptInstall = useCallback(() => s.prompt(), [s]);
-  return { canInstall: state === 'available', promptInstall };
+  const state = useSyncExternalStore(store.subscribe, store.getState);
+  return { canInstall: state === 'available', promptInstall: store.prompt };
 }
