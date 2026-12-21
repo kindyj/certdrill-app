@@ -28,6 +28,10 @@ if (process.env.APPLICATIONINSIGHTS_CONNECTION_STRING) {
 
 require('dotenv').config();
 const express = require('express');
+// Passes an async handler's rejection to next(err), as Express 4 already does for a synchronous
+// throw, so it reaches errorHandler below. It wraps each handler as it is registered, so it
+// must load before any route or router is created.
+require('express-async-errors');
 const cors = require('cors');
 const cron = require('node-cron');
 const { Pool } = require('pg');
@@ -36,6 +40,7 @@ const aiLogger = require('./middleware/aiLogger');
 const auth = require('./middleware/auth');
 const adminOnly = require('./middleware/adminOnly');
 const checkQuota = require('./middleware/checkQuota');
+const errorHandler = require('./middleware/errorHandler');
 const { feedbackLimiter } = require('./middleware/feedbackLimiter');
 const { aiGenerationLimiter, aiLimiter, studyLimiter, adminAiLimiter } = require('./middleware/aiLimiters');
 const validityCheck = require('./functions/validityCheck');
@@ -280,6 +285,9 @@ app.use((err, req, res, next) => {
     }
     next(err);
 });
+
+// Every other error: logged, answered as JSON, and the process keeps serving. Keep it last.
+app.use(errorHandler);
 
 const PORT = process.env.PORT || 3001;
 console.log(`[startup] Mounting routes — Node ${process.version}, env=${process.env.NODE_ENV || 'development'}`);
