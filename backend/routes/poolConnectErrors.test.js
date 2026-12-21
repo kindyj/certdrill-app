@@ -145,8 +145,8 @@ test('POST /admin/topics/merge still validates before acquiring a client', async
   assert.equal(connects, 0);
 });
 
-// A connection that dies while a route holds its client emits 'error' on it. With no
-// listener that is an uncaught exception and the server exits.
+// A route handles an 'error' event on the client it checked out, and removes its
+// listener before releasing the client.
 test('DELETE /questions/:id handles an error event on its client and removes the listener', async () => {
   const client = fakeClient(null);
   let sawListener = 0;

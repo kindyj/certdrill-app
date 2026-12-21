@@ -3,7 +3,7 @@
 const generateQuestion = require('../functions/generateQuestion');
 const { isGenerationPaused } = require('../functions/generationPause');
 const { getScheduledDailyCap } = require('../functions/scheduledGenerationCap');
-const { scheduledCapStatus, ScheduledCapReachedError, capReachedText } = require('../functions/scheduledGenerationCount');
+const { scheduledCapStatus, ScheduledCapReachedError, capReachedText, logScheduledSkip } = require('../functions/scheduledGenerationCount');
 
 /**
  * Picks a random topic and generates a new question for it.
@@ -36,7 +36,7 @@ async function generateTodayQuestion(pool) {
     } catch (err) {
         // Another job took the last slot after the check above.
         if (err instanceof ScheduledCapReachedError) {
-            console.log(`[daily-question-cron] Skipping — ${capReachedText(err)}`);
+            logScheduledSkip('daily-question-cron', err);
             return;
         }
         throw err;

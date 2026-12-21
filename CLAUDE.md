@@ -92,14 +92,15 @@ One environment variable stops every path that creates a question. It is read at
 
 ### Capping the scheduled jobs: `SCHEDULED_GENERATION_DAILY_CAP`
 
-How many questions the four scheduled jobs may start per UTC day, all together. Read at call time, like the pause; parsed in `functions/scheduledGenerationCap.js`, counted and enforced in `functions/scheduledGenerationCount.js`. `GET /health` reports it as `scheduledDailyCap` (a number, or `null` for no cap) and a `[startup]` log line states it.
+How many generation calls the four scheduled jobs may make per UTC day, all together (a call that creates no question still counts). Read at call time, like the pause; parsed in `functions/scheduledGenerationCap.js`, counted and enforced in `functions/scheduledGenerationCount.js`. `GET /health` reports it as `scheduledDailyCap` (a number, or `null` for no cap) and a `[startup]` log line states it.
 
 - **Unset or empty means no cap. A whole number is the cap; `0` stops the scheduled jobs. Any other set value is treated as `0` with a warning,** never as no cap. An absent variable is handled before any `String()` call (`scheduledGenerationCap.test.js` holds the line).
 - **It covers the scheduled jobs only.** A user's Generate request passes no scheduled `source`, so the cap never sees it; its limiter and `checkQuota` bound it.
 - **The count is today's `ai_usage` rows whose endpoint is a scheduled `source`** (`SCHEDULED_SOURCES`). Each scheduled call writes exactly one, so a call that creates nothing still uses its slot, and a question soft-deleted later still counts. The `questions` table records no creation time or origin, which is why the count reads `ai_usage`. A new scheduled job must be added to `SCHEDULED_SOURCES`.
 - **The day is midnight UTC by the database clock,** the same clock as `ai_usage.created_at`.
 - **Each job checks the cap after the pause and above its `isRunning` latch,** for the same reason as the pause guard.
-- **`generateQuestion` claims the slot above its `try`.** In one transaction holding an advisory lock, it counts and inserts the call's `ai_usage` row, and the `finally` then only fills in the duration. The lock is what stops two jobs that fire together (the daily job and the deficit job both run at 00:00) from both taking the last slot; the job's own check is only an early exit. A refused call throws `ScheduledCapReachedError`, which each job logs as a skip.
+- **`generateQuestion` claims the slot above its `try`.** In one transaction holding an advisory lock, it counts and inserts the call's `ai_usage` row, and the `finally` then only fills in the duration. The lock is what stops two jobs that fire together (the daily job and the deficit job both run at 00:00) from both taking the last slot; the job's own check is only an early exit. A refused call throws `ScheduledCapReachedError`, which each job logs as a skip. The transaction sets `lock_timeout = '10s'`; a lock wait that times out is rolled back and thrown as `ScheduledSlotBusyError` (a kind of `ScheduledCapReachedError`), which each job skips with a `console.warn` through `logScheduledSkip`.
+- **Call `listenForClientErrors(client, label)` (`functions/clientErrorListener.js`) right after every `pool.connect()` and call the function it returns before `client.release()`.** The cap claim, question delete and topic merge do. Test doubles for a checked-out client need `on` and `removeListener`.
 
 ### Soft-deleted questions
 

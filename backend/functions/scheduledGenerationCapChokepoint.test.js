@@ -215,7 +215,7 @@ test('a claim that cannot get the lock in time is a skipped tick: nothing writte
                 assert.equal(err.name, 'ScheduledSlotBusyError');
                 assert.ok(err instanceof ScheduledCapReachedError, 'every job already skips on this class');
                 assert.equal(err.code, 'scheduled_slot_busy');
-                assert.match(capReachedText(err), /another scheduled generation call/);
+                assert.match(capReachedText(err), /lock wait timed out/);
                 return true;
             },
         );
@@ -245,7 +245,7 @@ test('an error event on the checked-out client during a claim is handled, and th
         while (!pool.log.some((q) => q.text === 'BEGIN')) await new Promise((resolve) => setImmediate(resolve));
         const client = pool.clients[0];
         assert.equal(client.listenerCount('error'), 1, 'a listener is attached while the client is held');
-        // An EventEmitter throws on 'error' with no listener; that is the crash.
+        // The event is handled: emitting it does not throw.
         assert.doesNotThrow(() => client.emit('error', new Error('connection terminated')));
         await call;
         assert.equal(client.listenerCount('error'), 0, 'removed before the client goes back to the pool');
@@ -258,4 +258,21 @@ test('the error listener is removed on the failure path too', async () => {
         await generateQuestion(pool, 1, { source: 'cron_deficit' }).catch(() => {});
     });
     assert.equal(pool.clients[0].listenerCount('error'), 0);
+});
+
+test('a lock-wait timeout is logged as a warning, a reached cap as info', () => {
+    const { logScheduledSkip, ScheduledSlotBusyError } = require('./scheduledGenerationCount');
+    const calls = [];
+    const saved = { log: console.log, warn: console.warn };
+    console.log = (...a) => calls.push(['log', a.join(' ')]);
+    console.warn = (...a) => calls.push(['warn', a.join(' ')]);
+    try {
+        logScheduledSkip('t', new ScheduledSlotBusyError(1));
+        logScheduledSkip('t', new ScheduledCapReachedError(1, 1));
+    } finally {
+        console.log = saved.log;
+        console.warn = saved.warn;
+    }
+    assert.deepEqual(calls.map((c) => c[0]), ['warn', 'log']);
+    assert.match(calls[0][1], /lock wait timed out/);
 });

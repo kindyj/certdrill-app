@@ -48,9 +48,8 @@ const COUNT_TODAY_SQL = `
       AND user_id IS NULL
       AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
 
-// How long a claim waits for the advisory lock. Each waiting claim holds a pool
-// client (max 10) and its job's isRunning latch, so the wait is bounded; a claim that
-// times out is a skipped tick (ScheduledSlotBusyError), not a failure.
+// The longest any lock wait in the claim's transaction may last. A claim that times
+// out is a skipped tick (ScheduledSlotBusyError), not a failure.
 const LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '10s'";
 const LOCK_NOT_AVAILABLE = '55P03';
 
@@ -85,9 +84,14 @@ class ScheduledSlotBusyError extends ScheduledCapReachedError {
     }
 }
 
+/** Logs a skipped scheduled tick: a lock-wait timeout as a warning, a reached cap as info. */
+function logScheduledSkip(tag, state) {
+    (state.busy ? console.warn : console.log)(`[${tag}] Skipping — ${capReachedText(state)}`);
+}
+
 /** The text a job logs after "Skipping — " when the cap stops it. */
 function capReachedText({ cap, made, busy }) {
-    if (busy) return `another scheduled generation call held the cap lock too long (${CAP_ENV} ${cap})`;
+    if (busy) return `a lock wait timed out while claiming a slot (${CAP_ENV} ${cap})`;
     return `the scheduled daily cap is reached (${made} of ${cap} used today, ${CAP_ENV})`;
 }
 
@@ -118,7 +122,7 @@ async function claimScheduledSlot(pool, source, env = process.env) {
     if (cap === null) return null;
 
     const client = await pool.connect();
-    // Without a listener a dropped connection's 'error' event is an uncaught exception.
+    // Handle an 'error' event on the checked-out client (logged by the helper).
     const detachErrorListener = listenForClientErrors(client, 'scheduled-cap');
     let made;
     let usageId = null;
@@ -167,6 +171,7 @@ module.exports = {
     ScheduledCapReachedError,
     ScheduledSlotBusyError,
     capReachedText,
+    logScheduledSkip,
     scheduledCapStatus,
     claimScheduledSlot,
 };
