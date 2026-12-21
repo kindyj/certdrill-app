@@ -1,6 +1,18 @@
 const express = require('express');
 const resolveUser = require('../middleware/resolveUser');
 
+// Every day on this page (study days, today's confidence, the streak, the history
+// chart) runs from midnight to midnight in the time zone saved on the user
+// (`users.time_zone`, an IANA name the browser reported). A user with none saved
+// has UTC days. A zone name rather than an offset, so daylight saving is applied
+// by the database for each answer's own date.
+//
+// `answered_at` is a timestamp without time zone holding UTC, so it is read as UTC
+// first and then converted. Every query that uses these has the user's id as $1.
+const USER_TIME_ZONE = `COALESCE((SELECT time_zone FROM users WHERE id = $1), 'UTC')`;
+const localDate = (column) => `(${column} AT TIME ZONE 'UTC' AT TIME ZONE ${USER_TIME_ZONE})::date`;
+const LOCAL_TODAY = `(NOW() AT TIME ZONE ${USER_TIME_ZONE})::date`;
+
 module.exports = (pool) => {
   const router = express.Router();
 
@@ -14,7 +26,7 @@ module.exports = (pool) => {
           SELECT
             COUNT(*) as total_answered,
             SUM(CASE WHEN is_correct = true THEN 1 ELSE 0 END) as total_correct,
-            COUNT(DISTINCT DATE(answered_at)) as study_days
+            COUNT(DISTINCT ${localDate('answered_at')}) as study_days
           FROM user_answers
           WHERE user_id = $1
         `, [userId]),
@@ -118,7 +130,7 @@ module.exports = (pool) => {
             FROM user_answers ua
             JOIN topic_questions tq ON tq.question_id = ua.question_id
             WHERE ua.user_id = $1 AND ua.confidence IS NOT NULL
-              AND DATE(ua.answered_at) = CURRENT_DATE
+              AND ${localDate('ua.answered_at')} = ${LOCAL_TODAY}
             GROUP BY tq.topic_id, ua.question_id
           ) per_q
           GROUP BY topic_id
@@ -128,12 +140,8 @@ module.exports = (pool) => {
         // dense row number from an ordered set of dates gives every run of consecutive
         // days the same constant, so grouping on it collapses each run to one row.
         //
-        // Days are UTC days. `answered_at` is `timestamp without time zone` defaulted to
-        // the Postgres server clock and the insert never passes one, so there is no
-        // user-local date to work from. That matches the rest of this endpoint —
-        // `study_days` above and the today_confidence query both bucket by UTC date — and
-        // the alternative (a per-user offset column) would have to be applied to all three
-        // at once or the profile page contradicts itself. Tracked separately; see #29.
+        // Days are the user's local days (see USER_TIME_ZONE above), the same days as
+        // `study_days` and today's confidence, so the page never contradicts itself.
         //
         // A run counts as *current* only if it reaches today or yesterday. Yesterday is
         // included deliberately: a streak that dies at midnight, before the user has had
@@ -141,7 +149,7 @@ module.exports = (pool) => {
         // two runs both ending within a day of each other would be one run.
         pool.query(`
           WITH days AS (
-            SELECT DISTINCT DATE(answered_at) AS d
+            SELECT DISTINCT ${localDate('answered_at')} AS d
             FROM user_answers
             WHERE user_id = $1
           ),
@@ -156,7 +164,7 @@ module.exports = (pool) => {
           )
           SELECT
             COALESCE(MAX(len), 0)::int AS longest_streak,
-            COALESCE(MAX(len) FILTER (WHERE last_day >= CURRENT_DATE - 1), 0)::int AS current_streak
+            COALESCE(MAX(len) FILTER (WHERE last_day >= ${LOCAL_TODAY} - 1), 0)::int AS current_streak
           FROM runs
         `, [userId]),
       ]);
@@ -230,12 +238,15 @@ module.exports = (pool) => {
       // Shared by both queries: every answer this user has ever given, once for each
       // topic that serves the question (one topic, unless the question is shared
       // through a subtopic). Everything downstream is therefore per (topic, question).
+      // `local_day` is the user's day the answer fell on, and the window ends on the
+      // user's today, so the chart's days are the same days as the stats above.
       const answersCte = `
         window_start AS (
-          SELECT (CURRENT_DATE - ($2::int - 1))::date AS ws
+          SELECT (${LOCAL_TODAY} - ($2::int - 1))::date AS ws
         ),
         answers AS (
-          SELECT ua.question_id, ua.answered_at, ua.is_correct, ua.confidence,
+          SELECT ua.question_id, ua.answered_at, ${localDate('ua.answered_at')} AS local_day,
+                 ua.is_correct, ua.confidence,
                  t.id AS topic_id, t.name AS topic_name
           FROM user_answers ua
           JOIN topic_questions tq ON tq.question_id = ua.question_id
@@ -259,11 +270,11 @@ module.exports = (pool) => {
           WITH ${answersCte},
           per_q_daily AS (
             SELECT question_id, topic_id, topic_name,
-                   DATE(answered_at) AS day,
+                   local_day         AS day,
                    MAX(confidence)   AS day_max
             FROM answers
             WHERE confidence IS NOT NULL
-            GROUP BY question_id, topic_id, topic_name, DATE(answered_at)
+            GROUP BY question_id, topic_id, topic_name, local_day
           ),
           per_q_increment AS (
             SELECT topic_id, topic_name, day,
@@ -325,17 +336,17 @@ module.exports = (pool) => {
           WITH ${answersCte},
           first_attempts AS (
             SELECT DISTINCT ON (topic_id, question_id)
-                   question_id, topic_id, topic_name, answered_at, is_correct
+                   question_id, topic_id, topic_name, local_day, is_correct
             FROM answers
             ORDER BY topic_id, question_id, answered_at ASC
           ),
           all_daily AS (
             SELECT topic_id, topic_name,
-                   DATE(answered_at)::text AS day,
+                   local_day::text AS day,
                    COUNT(*)                                     AS answered,
                    SUM(CASE WHEN is_correct THEN 1 ELSE 0 END)  AS correct
             FROM first_attempts
-            GROUP BY topic_id, topic_name, DATE(answered_at)
+            GROUP BY topic_id, topic_name, local_day
           ),
           seed AS (
             SELECT topic_id, topic_name,
@@ -359,8 +370,8 @@ module.exports = (pool) => {
         `, [userId, HISTORY_WINDOW_DAYS]),
 
         pool.query(
-          `SELECT (CURRENT_DATE - ($1::int - 1))::text AS start, CURRENT_DATE::text AS "end"`,
-          [HISTORY_WINDOW_DAYS]
+          `SELECT (${LOCAL_TODAY} - ($2::int - 1))::text AS start, ${LOCAL_TODAY}::text AS "end"`,
+          [userId, HISTORY_WINDOW_DAYS]
         ),
       ]);
 

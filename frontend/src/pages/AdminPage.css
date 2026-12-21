@@ -235,3 +235,37 @@
   font-weight: 400;
   color: var(--color-text-subtle);
 }
+
+/* ── Phones (≤700px): the tab list goes above the content instead of a 160px column ── */
+@media (max-width: 700px) {
+  .admin-page {
+    padding: 1rem 0.75rem;
+  }
+
+  .admin-layout {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .admin-sidebar {
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+    padding: 0 0 0.75rem;
+  }
+
+  .admin-sidebar-title {
+    margin-bottom: 0.5rem;
+  }
+
+  /* The tabs wrap in rows instead of one per line. */
+  .admin-sidebar nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .admin-nav-link {
+    margin-bottom: 0;
+  }
+}

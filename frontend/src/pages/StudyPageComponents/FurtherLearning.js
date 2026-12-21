@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import DOMPurify from 'dompurify';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { settleWrite } from '../../api/settleWrite';
 import { useRoles } from '../../context/RolesContext';
 
 function FurtherLearning({ Question, selectedTopic }) {
@@ -51,14 +52,21 @@ function FurtherLearning({ Question, selectedTopic }) {
       const delta = vote === 0 ? -(currentVote || 0) : vote - (currentVote || 0);
       return { ...r, [videoType]: { score: r[videoType].score + delta, userVote: vote === 0 ? null : vote } };
     });
-    authFetch(`${process.env.REACT_APP_API_URL}/api/video-ratings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questionId: Question.id, videoType, vote }),
-    })
-      .then(res => res.json())
-      .then(data => setRatings(r => ({ ...r, [videoType]: { score: data.score, userVote: data.vote } })))
-      .catch(() => setRatings(prev));
+    settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/video-ratings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionId: Question.id, videoType, vote }),
+      }),
+      'Your vote was not saved.'
+    ).then(result => {
+      if (!result.ok) {
+        setRatings(prev);
+        alert(result.message);
+        return;
+      }
+      setRatings(r => ({ ...r, [videoType]: { score: result.data.score, userVote: result.data.vote } }));
+    });
   };
 
   const submitComment = async (e) => {
@@ -81,7 +89,14 @@ function FurtherLearning({ Question, selectedTopic }) {
   };
 
   const deleteComment = async (commentId) => {
-    await authFetch(`${process.env.REACT_APP_API_URL}/api/comments/${commentId}`, { method: 'DELETE' });
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/comments/${commentId}`, { method: 'DELETE' }),
+      'The comment was not deleted.'
+    );
+    if (!result.ok) {
+      alert(result.message);
+      return;
+    }
     setComments(prev => prev.filter(c => c.id !== commentId));
   };
 
@@ -89,20 +104,23 @@ function FurtherLearning({ Question, selectedTopic }) {
     setLoading(true);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 120000);
-    authFetch(`${process.env.REACT_APP_API_URL}/api/labguides/chatgpt`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topicId: selectedTopic, topicAnswer: Question.correct_answer, questionId: Question.id }),
-      signal: controller.signal,
-    })
-      .then((res) => { clearTimeout(timeoutId); return res.json(); })
-      .then((data) => { setLabGuide(data.data); setLoading(false); })
-      .catch((err) => {
-        clearTimeout(timeoutId);
-        setLoading(false);
-        if (err.name === 'AbortError') alert('Lab guide request timed out after 120 seconds. Please try again.');
-        else { console.error('Error requesting lab guide:', err); alert('Error requesting lab guide.'); }
-      });
+    settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/labguides/chatgpt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topicId: selectedTopic, topicAnswer: Question.correct_answer, questionId: Question.id }),
+        signal: controller.signal,
+      }),
+      'The lab guide was not generated.'
+    ).then((result) => {
+      clearTimeout(timeoutId);
+      setLoading(false);
+      if (!result.ok) {
+        alert(result.message);
+        return;
+      }
+      setLabGuide(result.data.data);
+    });
   };
 
   const toggleCompletion = async (resourceType) => {
@@ -112,24 +130,21 @@ function FurtherLearning({ Question, selectedTopic }) {
       isDone ? next.delete(resourceType) : next.add(resourceType);
       return next;
     });
-    try {
-      if (isDone) {
-        const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/resource-completions/${Question.id}/${resourceType}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error();
-      } else {
-        const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/resource-completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question_id: Question.id, resource_type: resourceType }),
-        });
-        if (!res.ok) throw new Error();
-      }
-    } catch {
+    const request = isDone
+      ? authFetch(`${process.env.REACT_APP_API_URL}/api/resource-completions/${Question.id}/${resourceType}`, { method: 'DELETE' })
+      : authFetch(`${process.env.REACT_APP_API_URL}/api/resource-completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question_id: Question.id, resource_type: resourceType }),
+      });
+    const result = await settleWrite(request, 'Your progress was not saved.');
+    if (!result.ok) {
       setCompletions(prev => {
         const next = new Set(prev);
         isDone ? next.add(resourceType) : next.delete(resourceType);
         return next;
       });
+      alert(result.message);
     }
   };
 

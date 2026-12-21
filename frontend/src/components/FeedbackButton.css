@@ -222,3 +222,24 @@
   font-size: 13px;
   line-height: 1.45;
 }
+
+/* ── Small phones (≤480px) ── */
+@media (max-width: 480px) {
+  /* A round icon button in the corner instead of the labelled pill, so it covers less of
+     the study controls. The button keeps its "Send feedback" label for screen readers. */
+  .feedback-fab {
+    bottom: 16px;
+    right: 16px;
+    padding: 13px;
+    gap: 0;
+    font-size: 0;
+  }
+
+  .feedback-backdrop {
+    padding: 12px;
+  }
+
+  .feedback-modal {
+    padding: 20px;
+  }
+}

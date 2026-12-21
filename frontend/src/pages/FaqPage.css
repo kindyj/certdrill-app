@@ -128,3 +128,20 @@ details[open] .faq-question::after {
 .faq-back-link:hover {
     color: var(--color-accent);
 }
+
+/* ── Small phones (≤480px) ── */
+@media (max-width: 480px) {
+    .faq-inner {
+        padding: 48px 18px 64px;
+    }
+
+    .faq-title {
+        margin-bottom: 32px;
+        padding-bottom: 24px;
+    }
+
+    .faq-section {
+        margin-bottom: 28px;
+        padding-bottom: 28px;
+    }
+}

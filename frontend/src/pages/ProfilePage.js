@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { useNavigate } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
+import { settleWrite } from '../api/settleWrite';
 import ProgressHistoryChart from './ProgressHistoryChart';
 import './ProfilePage.css';
 
@@ -42,10 +43,12 @@ function accuracyTier(pct) {
 const MIN_ANSWERED_FOR_FOCUS = 5;
 const FOCUS_AREA_COUNT = 3;
 
-// The window comes from the server, and the range is walked in UTC, because the history
-// rows are bucketed on the Postgres server's UTC date. Building the range from the
-// browser's local date instead — which is what this did before — shifts it by a day for
-// anyone far enough from UTC, and the seeded first point falls off the left edge.
+// The window comes from the server, as calendar dates in the time zone saved on the user
+// (UTC if none is saved yet), the same days the history rows are bucketed on. The range
+// is walked with UTC date arithmetic so those dates are never re-read in the browser's own
+// zone. Building the range from the browser's clock instead, which is what this did
+// before, can disagree with the server by a day (for example before the browser's zone
+// has been saved), and the seeded first point then falls off the left edge.
 const MAX_HISTORY_DAYS = 400; // belt-and-braces: never spin on a malformed window
 
 function buildDateRange(startStr, endStr) {
@@ -239,15 +242,22 @@ export default function ProfilePage() {
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(process.env.REACT_APP_VAPID_PUBLIC_KEY),
       });
-      await authFetch(`${process.env.REACT_APP_API_URL}/api/push/subscribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...sub.toJSON(),
-          notifyHour: notifHour,
-          utcOffsetMinutes: new Date().getTimezoneOffset(),
+      const result = await settleWrite(
+        authFetch(`${process.env.REACT_APP_API_URL}/api/push/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...sub.toJSON(),
+            notifyHour: notifHour,
+            utcOffsetMinutes: new Date().getTimezoneOffset(),
+          }),
         }),
-      });
+        'Daily reminders were not turned on.'
+      );
+      if (!result.ok) {
+        setNotifError(result.message);
+        return;
+      }
       setNotifEnabled(true);
     } catch (err) {
       console.error('Failed to enable notifications:', err);
@@ -279,21 +289,31 @@ export default function ProfilePage() {
   };
 
   const handleHourChange = async (newHour) => {
+    const previousHour = notifHour;
     setNotifHour(newHour);
+    setNotifError(null);
     if (!notifEnabled) return;
     try {
       const reg = await getRegistration();
       const sub = await reg.pushManager.getSubscription();
       if (!sub) return;
-      await authFetch(`${process.env.REACT_APP_API_URL}/api/push/subscribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...sub.toJSON(),
-          notifyHour: newHour,
-          utcOffsetMinutes: new Date().getTimezoneOffset(),
+      const result = await settleWrite(
+        authFetch(`${process.env.REACT_APP_API_URL}/api/push/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...sub.toJSON(),
+            notifyHour: newHour,
+            utcOffsetMinutes: new Date().getTimezoneOffset(),
+          }),
         }),
-      });
+        'The reminder time was not saved.'
+      );
+      if (!result.ok) {
+        // Put the previous hour back, so the select does not show a time that was not saved.
+        setNotifHour(previousHour);
+        setNotifError(result.message);
+      }
     } catch (err) {
       console.error('Failed to update notification time:', err);
     }
@@ -386,6 +406,11 @@ export default function ProfilePage() {
                 >
                   Disable
                 </button>
+                {notifError && (
+                  <p style={{ fontSize: '0.78rem', color: 'var(--color-error, #ef4444)', margin: 0, flexBasis: '100%' }}>
+                    {notifError}
+                  </p>
+                )}
               </div>
             ) : (
               <>

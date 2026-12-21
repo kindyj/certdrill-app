@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { settleWrite } from '../../api/settleWrite';
 import '../FeedbackAdminPage.css';
 
 export default function FeedbackTab() {
@@ -9,6 +10,7 @@ export default function FeedbackTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [replacing, setReplacing] = useState({});
+  const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
     authFetch(`${process.env.REACT_APP_API_URL}/api/feedback`)
@@ -24,21 +26,23 @@ export default function FeedbackTab() {
     } else {
       setItems(prev => prev.map(item => item.id === id ? { ...item, status: newStatus } : item));
     }
-    try {
-      const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/feedback/${id}`, {
+    setActionError(null);
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/feedback/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
-      });
-      if (!res.ok) throw new Error(`Server returned ${res.status}`);
-    } catch (err) {
-      console.error('Failed to update status:', err);
+      }),
+      'The status was not saved.'
+    );
+    if (!result.ok) {
       setItems(prev => {
         const exists = prev.some(item => item.id === id);
         return exists
           ? prev.map(item => item.id === id ? prevItem : item)
           : [...prev, prevItem].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       });
+      setActionError(result.message);
     }
   };
 
@@ -51,18 +55,21 @@ export default function FeedbackTab() {
     const { questionId, videoType } = item.metadata || {};
     if (!questionId || !videoType) return;
     setReplacing(prev => ({ ...prev, [item.id]: true }));
-    try {
-      await authFetch(`${process.env.REACT_APP_API_URL}/api/admin/blacklist-video`, {
+    setActionError(null);
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/admin/blacklist-video`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ questionId, videoType, feedbackId: item.id }),
-      });
-      setItems(prev => prev.filter(i => i.id !== item.id));
-    } catch (err) {
-      console.error('Failed to replace video:', err);
-    } finally {
-      setReplacing(prev => ({ ...prev, [item.id]: false }));
+      }),
+      'The video was not replaced.'
+    );
+    setReplacing(prev => ({ ...prev, [item.id]: false }));
+    if (!result.ok) {
+      setActionError(result.message);
+      return;
     }
+    setItems(prev => prev.filter(i => i.id !== item.id));
   };
 
   return (
@@ -71,6 +78,7 @@ export default function FeedbackTab() {
 
       {loading && <p className="fa-loading">Loading…</p>}
       {error && <p className="fa-error">{error}</p>}
+      {actionError && <p className="fa-error" role="alert">{actionError}</p>}
 
       {!loading && !error && items.length === 0 && (
         <p className="fa-empty">No feedback submitted yet.</p>

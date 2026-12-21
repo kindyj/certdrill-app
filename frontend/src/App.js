@@ -20,6 +20,7 @@ import PrivacyPage from './pages/PrivacyPage';
 import FaqPage from './pages/FaqPage';
 import NavBarThing from './NavBar';
 import FeedbackButton from './components/FeedbackButton';
+import OfflineBanner from './components/OfflineBanner';
 import { RolesProvider } from './context/RolesContext';
 
 function App() {
@@ -33,6 +34,7 @@ function App() {
 
         <div className="App">
           <NavBarThing />
+          <OfflineBanner />
 
           <Routes>
             <Route path="/" element={<HomePage />} />

@@ -22,6 +22,7 @@ function PrivacyPage() {
 
                     <h3 className="privacy-h3">Account information</h3>
                     <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. Requests your browser makes to our server while you are signed in carry a sign-in token issued by Microsoft, which may include your account identifier, display name and email address. We store the identifier, your display name and when your account was created. We do not store your email address or your password — Microsoft manages credentials entirely.</p>
+                    <p>We also store the name of the time zone your browser reports (for example, America/Chicago), so that the days on your profile, such as your study days and streak, follow your own local day.</p>
 
                     <h3 className="privacy-h3">Study activity</h3>
                     <p>We store, linked to your account: the answer option you choose for each question and whether it was correct, the confidence ratings you record, your study goals (the topic and dates), and your answer history. The answer you type before choosing an option is sent to OpenAI to be compared with the correct answer (see the table below) and we do not store it. We also store the review schedule we calculate from your answers and ratings (when each question is next due), your up or down votes on videos, and which further-learning resources you have ticked as completed.</p>
@@ -36,6 +37,7 @@ function PrivacyPage() {
                         <li>Sign-in data (your account details and tokens), kept by the Microsoft sign-in library in local storage so you stay signed in. It is encrypted with a key held in a cookie that browsers normally remove when you close them; once that cookie is gone, the stored sign-in data is cleared the next time the site loads. It is also removed when you sign out. While you are signing in, the library keeps temporary state in session storage.</li>
                         <li>Your display settings, in local storage: theme, page scale, and whether the study sidebar is collapsed.</li>
                         <li>The domain, group and topic you last selected, in local storage, so the Study page reopens where you left off.</li>
+                        <li>Whether you turned down the offer to install the app, in local storage, so it is not offered again on this browser.</li>
                         <li>Cookies or storage set by Application Insights, as described under Usage data.</li>
                     </ul>
                     <p>The site also keeps a cached copy of its own pages and files in your browser so it loads faster; it does not cache data requests to our servers.</p>

@@ -14,6 +14,7 @@ const pool = (subscribed) => ({
         this.queries.push({ text, params });
         if (/INSERT INTO users/i.test(text)) return { rows: [{ id: 42 }] };
         if (/FROM user_roles/i.test(text)) return { rows: [{ role: 'admin' }] };
+        if (/SELECT time_zone FROM users/i.test(text)) return { rows: [{ time_zone: 'Europe/Paris' }] };
         if (/FROM stripe_subscriptions/i.test(text)) return { rows: [{ subscribed }] };
         throw new Error(`unexpected query: ${text}`);
     },
@@ -49,7 +50,8 @@ test('GET /api/me reports plan "subscribed" for a subscribed user', async () => 
 test('GET /api/me reports plan "free" otherwise, and keeps its other fields', async () => {
     const res = await getMe(pool(false));
     assert.equal(res.status, 200);
-    assert.deepEqual(Object.keys(res.body).sort(), ['generationPaused', 'plan', 'roles']);
+    assert.deepEqual(Object.keys(res.body).sort(), ['generationPaused', 'plan', 'roles', 'timeZone']);
     assert.equal(res.body.plan, 'free', 'an admin role does not make the plan subscribed');
     assert.deepEqual(res.body.roles, ['admin']);
+    assert.equal(res.body.timeZone, 'Europe/Paris');
 });

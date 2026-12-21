@@ -7,6 +7,7 @@ const makeQuestions = require('./questions');
 const makeDomains = require('./domains');
 const makeGroups = require('./groups');
 const makeAdminQuestions = require('./adminQuestions');
+const makeMe = require('./me');
 
 // Regression suite for #68: each route must reject a non-string request field with
 // 400 before calling a string method on it. Each test drives the real route factory
@@ -80,6 +81,25 @@ test('POST /questions/:questionId/flag rejects a non-string message with 400', a
       assert.equal(res.status, 400, `expected 400 for message=${JSON.stringify(message)}`);
       assert.deepEqual(await res.json(), { error: 'message is required.' });
       assert.equal(hasWrite(pool.queries), false, 'must not reach an INSERT');
+    } finally {
+      server.close();
+    }
+  }
+});
+
+test('PUT /me/time-zone rejects a missing or non-string timeZone with 400 before any query', async () => {
+  for (const body of [{}, ...NON_STRINGS.map((timeZone) => ({ timeZone }))]) {
+    const pool = fakePool();
+    const { server, url } = await startServer(makeMe, pool);
+    try {
+      const res = await fetch(`${url}/api/me/time-zone`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 400, `expected 400 for body=${JSON.stringify(body)}`);
+      assert.deepEqual(await res.json(), { error: 'timeZone must be a string.' });
+      assert.deepEqual(pool.queries, [], 'must not query the database');
     } finally {
       server.close();
     }

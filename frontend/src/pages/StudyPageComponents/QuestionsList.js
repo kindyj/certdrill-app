@@ -4,6 +4,7 @@ import GenerateButtons from './GenerateButtons';
 import FreeTextAnswerForm from './FreeTextAnswerForm';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
 import { useRoles } from '../../context/RolesContext';
+import { settleWrite } from '../../api/settleWrite';
 
 // Strip markdown link syntax [text](url) left by OpenAI citation injection
 const stripMarkdownLinks = (text) =>
@@ -33,6 +34,18 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const [flagText, setFlagText] = useState('');
   const [flagSubmitting, setFlagSubmitting] = useState(false);
   const [flagDone, setFlagDone] = useState(false);
+  const [flagError, setFlagError] = useState(null);
+  const [answerSaving, setAnswerSaving] = useState(false);
+  const [answerError, setAnswerError] = useState(null);
+  const [confidenceError, setConfidenceError] = useState(null);
+  const [adminError, setAdminError] = useState(null);
+
+  // Goes up wherever the question on the card is replaced. A save that finishes after the
+  // learner has moved on, even to the same question loaded again, sees a different count
+  // and leaves the card alone.
+  const questionLoadRef = useRef(0);
+  // The list the confidence total was counted from.
+  const questionsRef = useRef(questions);
 
   useEffect(() => {
     if (similarity !== null && similarity >= 0.9) {
@@ -51,6 +64,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   };
 
   useEffect(() => {
+    questionLoadRef.current += 1;
+    questionsRef.current = questions;
     prefetchRef.current = null;
     if (questions && questions.length > 0) {
       setRandomQuestion(parseQuestion(questions[0]));
@@ -70,10 +85,15 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setFlagText('');
     setFlagSubmitting(false);
     setFlagDone(false);
+    setFlagError(null);
+    setAnswerSaving(false);
+    setAnswerError(null);
+    setConfidenceError(null);
+    setAdminError(null);
   }, [questions]);
 
   useEffect(() => {
-    if (selectedDomain) { setRandomQuestion(null); prefetchRef.current = null; }
+    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; }
   }, [selectedDomain]);
 
   if (!currentQuestion) {
@@ -134,11 +154,18 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const fetchYoutubeLinks = async () => {
     setFetchingYoutube(true);
     try {
-      const res = await authFetch(
-        `${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}/fetch-youtube`,
-        { method: 'POST' }
+      const result = await settleWrite(
+        authFetch(
+          `${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}/fetch-youtube`,
+          { method: 'POST' }
+        ),
+        'YouTube links were not fetched.'
       );
-      const data = await res.json();
+      if (!result.ok) {
+        alert(result.message);
+        return;
+      }
+      const data = result.data;
       setRandomQuestion(prev => ({
         ...prev,
         youtube_link: data.youtube_link,
@@ -159,20 +186,25 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const handleUpdateAnswer = async () => {
     const suggested = validityResult?.Correct_answer;
     if (!suggested) return;
+    setAdminError(null);
     try {
-      const res = await authFetch(
-        `${process.env.REACT_APP_API_URL}/api/admin/questions/${currentQuestion.id}/answer`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ correct_answer: suggested }),
-        }
+      const result = await settleWrite(
+        authFetch(
+          `${process.env.REACT_APP_API_URL}/api/admin/questions/${currentQuestion.id}/answer`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ correct_answer: suggested }),
+          }
+        ),
+        'The answer was not updated.'
       );
-      const data = await res.json();
-      if (data.ok) {
-        setRandomQuestion(prev => ({ ...prev, correct_answer: data.correct_answer }));
-        setValidityResult(prev => ({ ...prev, _answerUpdated: true }));
+      if (!result.ok) {
+        setAdminError(result.message);
+        return;
       }
+      setRandomQuestion(prev => ({ ...prev, correct_answer: result.data.correct_answer }));
+      setValidityResult(prev => ({ ...prev, _answerUpdated: true }));
     } catch (err) {
       console.error('Update answer failed:', err);
     }
@@ -181,14 +213,22 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const handleCheckValidity = async () => {
     setCheckingValidity(true);
     setValidityResult(null);
+    setAdminError(null);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 160000);
     try {
-      const res = await authFetch(
-        `${process.env.REACT_APP_API_URL}/api/admin/check-validity/${currentQuestion.id}`,
-        { method: 'POST', signal: controller.signal }
+      const result = await settleWrite(
+        authFetch(
+          `${process.env.REACT_APP_API_URL}/api/admin/check-validity/${currentQuestion.id}`,
+          { method: 'POST', signal: controller.signal }
+        ),
+        'The validity check did not finish.'
       );
-      const data = await res.json();
+      if (!result.ok) {
+        setAdminError(result.message);
+        return;
+      }
+      const data = result.data;
       setValidityResult(data);
       if (!data.deleted) {
         setRandomQuestion(prev => ({ ...prev, last_validated: new Date().toISOString() }));
@@ -204,53 +244,89 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const handleFlag = async () => {
     if (!flagText.trim()) return;
     setFlagSubmitting(true);
-    try {
-      const res = await authFetch(
+    setFlagError(null);
+    const result = await settleWrite(
+      authFetch(
         `${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}/flag`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: flagText.trim() }),
         }
-      );
-      if (!res.ok) throw new Error(`Server returned ${res.status}`);
-      setFlagDone(true);
-      setFlagOpen(false);
-      setFlagText('');
-    } catch (err) {
-      console.error('Flag failed:', err);
-    } finally {
-      setFlagSubmitting(false);
+      ),
+      'Your report was not sent.'
+    );
+    setFlagSubmitting(false);
+    if (!result.ok) {
+      setFlagError(result.message);
+      return;
     }
+    setFlagDone(true);
+    setFlagOpen(false);
+    setFlagText('');
   };
 
-  const sendAnswer = () => {
+  // The answer is revealed only after the server has recorded it. A failed save, or one
+  // with no reply within 15 seconds, leaves the question unanswered with the Submit button
+  // in place, so the learner can retry.
+  const sendAnswer = async () => {
+    const load = questionLoadRef.current;
+    const question = currentQuestion;
+    const answer = selectedAnswer;
+    const isCorrect = answer === question.correct_answer;
+    setAnswerSaving(true);
+    setAnswerError(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${question.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer, correct_answer: question.correct_answer, is_correct: isCorrect }),
+        signal: controller.signal,
+      }),
+      'Your answer was not saved.'
+    );
+    clearTimeout(timeoutId);
+    if (questionLoadRef.current !== load) return;
+    setAnswerSaving(false);
+    if (!result.ok) {
+      setAnswerError(result.message);
+      return;
+    }
     setIsAnswerVisible(true);
-    setAnsweredCorrectly(selectedAnswer === currentQuestion.correct_answer);
+    setAnsweredCorrectly(isCorrect);
     setShowFurtherLearning(true);
-    setLocalAnsweredIds(prev => new Set([...prev, currentQuestion.id]));
-    authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ answer: selectedAnswer, correct_answer: currentQuestion.correct_answer, is_correct: selectedAnswer === currentQuestion.correct_answer }),
-    })
-      .then((res) => res.json())
-      .then((data) => { setUserAnswerId(data.userAnswerId); triggerPrefetch(); })
-      .catch((err) => { console.error('Error submitting answer:', err); alert('Error submitting answer.'); });
+    setLocalAnsweredIds(prev => new Set([...prev, question.id]));
+    setUserAnswerId(result.data.userAnswerId ?? null);
+    triggerPrefetch();
   };
 
-  const rateConfidence = (confidenceValue) => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/confidence/${currentQuestion.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userAnswerId, confidence: parseInt(confidenceValue, 10) }),
-    })
-      .then((res) => res.json())
-      .then(() => {
-        setSubmittedConfidence(true);
-        setTotalConfidence(prev => prev - currentQuestion.last_confidence + parseInt(confidenceValue, 10));
-      })
-      .catch((err) => { console.error('Error submitting confidence:', err); alert('Error submitting confidence level.'); });
+  const rateConfidence = async (confidenceValue) => {
+    const load = questionLoadRef.current;
+    const list = questionsRef.current;
+    const question = currentQuestion;
+    const confidence = parseInt(confidenceValue, 10);
+    setConfidenceError(null);
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/confidence/${question.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userAnswerId, confidence }),
+      }),
+      'Your confidence rating was not saved.'
+    );
+    // A saved rating counts toward this list's total even if the learner has moved on.
+    if (result.ok && questionsRef.current === list) {
+      setTotalConfidence(prev => prev - question.last_confidence + confidence);
+    }
+    // Whether it saved is shown only on the question it was for.
+    if (questionLoadRef.current !== load) return;
+    if (!result.ok) {
+      setConfidenceError(result.message);
+      return;
+    }
+    setSubmittedConfidence(true);
   };
 
   const triggerPrefetch = () => {
@@ -270,6 +346,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   };
 
   const loadNewQuestion = () => {
+    questionLoadRef.current += 1;
     setRandomQuestion(null);
     setSelectedAnswer('');
     setIsAnswerVisible(false);
@@ -284,6 +361,11 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setFlagText('');
     setFlagSubmitting(false);
     setFlagDone(false);
+    setFlagError(null);
+    setAnswerSaving(false);
+    setAnswerError(null);
+    setConfidenceError(null);
+    setAdminError(null);
     const prefetched = prefetchRef.current;
     prefetchRef.current = null;
     if (prefetched) {
@@ -395,7 +477,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
           key={currentQuestion.id}
           correctAnswer={currentQuestion.correct_answer}
           onDone={(sim) => { setSimilarity(sim); setSentTypedAnswer(true); triggerPrefetch(); }}
-          disabled={isAnswerVisible}
+          disabled={isAnswerVisible || answerSaving}
         />
 
         {/* Radio options */}
@@ -418,7 +500,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                     value={opt}
                     checked={selectedAnswer === opt}
                     onChange={() => !isAnswerVisible && setSelectedAnswer(opt)}
-                    disabled={isAnswerVisible}
+                    disabled={isAnswerVisible || answerSaving}
                     data-form-type="other"
                   />
                   <span className="study-option-text">{opt}</span>
@@ -430,9 +512,12 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
         {/* Submit answer button */}
         {sentTypedAnswer && !isAnswerVisible && (
-          <button className="study-btn-primary" disabled={!selectedAnswer} onClick={sendAnswer}>
-            Submit Answer
-          </button>
+          <>
+            <button className="study-btn-primary" disabled={!selectedAnswer || answerSaving} onClick={sendAnswer}>
+              {answerSaving ? 'Saving…' : 'Submit Answer'}
+            </button>
+            {answerError && <p className="study-save-error" role="alert">{answerError}</p>}
+          </>
         )}
 
         {/* Answer reveal */}
@@ -462,6 +547,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                     <button className="study-confidence-btn medium" onClick={() => rateConfidence(2)}>Medium</button>
                     <button className="study-confidence-btn high" onClick={() => rateConfidence(3)}>High</button>
                   </div>
+                  {confidenceError && <p className="study-save-error" role="alert">{confidenceError}</p>}
                 </>
               ) : (
                 <p className="study-confidence-recorded">Confidence recorded ✓</p>
@@ -525,8 +611,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                 <strong>Missing: </strong>{missingFields.join(', ')}
               </p>
               <div className="study-action-row" style={{ marginTop: 10 }}>
-                <button className="study-btn-danger" onClick={deleteQuestion}>Delete</button>
-                {!generationPaused && (
+                {isAdmin && (
+                  <button className="study-btn-danger" onClick={deleteQuestion}>Delete</button>
+                )}
+                {isAdmin && !generationPaused && (
                   <button className="study-btn-danger" onClick={deleteThenGenerate} disabled={generatingQuestion}>
                     {generatingQuestion ? 'Working…' : 'Replace'}
                   </button>
@@ -568,6 +656,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
             {checkingValidity && (
               <p className="study-validity-note">Running web search + AI — may take up to 2 min</p>
             )}
+            {adminError && <p className="study-save-error" role="alert">{adminError}</p>}
             {validityResult && !checkingValidity && (
               <div className={`study-validity-result${validityResult.deleted ? ' study-validity-result--fail' : ' study-validity-result--pass'}`}>
                 <p className="study-validity-score">
@@ -609,6 +698,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                 maxLength={1000}
                 rows={3}
               />
+              {flagError && <p className="study-save-error" role="alert">{flagError}</p>}
               <div className="study-flag-actions">
                 <button
                   className="study-btn-sm"
@@ -619,7 +709,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                 </button>
                 <button
                   className="study-flag-cancel"
-                  onClick={() => { setFlagOpen(false); setFlagText(''); }}
+                  onClick={() => { setFlagOpen(false); setFlagText(''); setFlagError(null); }}
                   disabled={flagSubmitting}
                 >
                   Cancel
