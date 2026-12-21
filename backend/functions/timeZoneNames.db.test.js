@@ -42,13 +42,19 @@ test('AT TIME ZONE reads CET as a fixed +01:00, without the CET zone\'s summer t
     assert.deepEqual(july, { cet: '2026-07-15 13:00:00', brussels: '2026-07-15 14:00:00' });
   }));
 
-test('the refused names are exactly the listed names AT TIME ZONE reads differently from their zone', { skip }, () =>
+// Which names a server lists depends on its time zone files: Debian 13 moved CET, EET,
+// MET and WET (with other old names) to the optional tzdata-legacy package, so a server
+// built on it may not list them. The refused set is compared with what this server lists.
+test('the refused names this server lists are exactly the listed names AT TIME ZONE reads differently from their zone', { skip }, () =>
   withRolledBackTransaction(async (pool) => {
+    const listed = new Set((await pool.query('SELECT name FROM pg_timezone_names')).rows.map((row) => row.name));
+    assert.ok(listed.has('Europe/Brussels'), 'the server lists zone names');
+
     await pool.query(CREATE_READINGS_DIFFER);
     const { rows } = await pool.query('SELECT name FROM pg_temp.readings_differ() AS r(name) ORDER BY name');
-    assert.deepEqual(rows.map((row) => row.name), [...ABBREVIATION_SHADOWED].sort());
+    assert.deepEqual(rows.map((row) => row.name), [...ABBREVIATION_SHADOWED].filter((name) => listed.has(name)).sort());
 
     const isKnownTimeZone = makeTimeZoneCheck(pool);
     for (const name of ABBREVIATION_SHADOWED) assert.equal(await isKnownTimeZone(name), false, name);
-    for (const name of ['Europe/Brussels', 'UTC', 'GMT', 'EST']) assert.equal(await isKnownTimeZone(name), true, name);
+    for (const name of ['Europe/Brussels', 'UTC', 'GMT', 'EST']) assert.equal(await isKnownTimeZone(name), listed.has(name), name);
   }));
