@@ -145,6 +145,16 @@ Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every 
 
 **Any handler that calls a string method on a request field checks it with `typeof` first, before the `try`.**
 
+### Errors in route handlers
+
+An error a handler throws or rejects, before or after an `await`, ends in `middleware/errorHandler.js`, the last middleware in `server.js`: it is logged and answered as JSON, and the process keeps serving.
+
+- **`server.js` requires `express-async-errors` straight after Express.** Express 4 ignores the promise an async handler returns; the package passes its rejection to `next(err)`. It wraps each handler as it is registered, so it must load before any route or router is created. Express 5 does this itself; drop the require when upgrading.
+- **The answer is a 500 with a generic body,** except a 4xx error marked `expose` (`express.json()` on a body it cannot parse), which keeps its status. An error carrying an upstream API's status (401, 429) is still a 500.
+- **Token errors still get their 401 from the handler just above it.** Keep `errorHandler` last.
+- **The `uncaughtException` and `unhandledRejection` handlers stay** as the last resort for errors outside a request.
+- `middleware/errorHandler.test.js` runs `server.js`'s own lines in a child process next to routes that throw.
+
 ## The database
 
 **There is no staging database. Treat every migration as a production change.**
