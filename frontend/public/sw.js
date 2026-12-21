@@ -1,5 +1,5 @@
-const CACHE = 'certdrill-shell-v1';
-const SHELL = ['/', '/index.html', '/favicon.ico', '/logo192.png', '/logo512.png'];
+const CACHE = 'certdrill-shell-v2';
+const SHELL = ['/', '/index.html', '/favicon.ico', '/logo192.png', '/logo512.png', '/logo512-maskable.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));

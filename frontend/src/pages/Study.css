@@ -1721,3 +1721,65 @@
         padding: 24px 20px;
     }
 }
+
+/* ── Small phones (≤480px) ── */
+@media (max-width: 480px) {
+    .study-main {
+        padding: 16px 14px;
+    }
+
+    .study-help-link {
+        top: 24px;
+        right: 14px;
+    }
+
+    .study-question-card {
+        padding: 18px 16px;
+    }
+
+    /* Id, last-answered date and topic badge wrap rather than squeeze onto one line. */
+    .study-question-meta {
+        flex-wrap: wrap;
+        gap: 6px 12px;
+    }
+
+    .study-question-topic-badge {
+        max-width: 100%;
+    }
+
+    /* The answer box takes the whole line; Submit and Skip go underneath. In one row they
+       were wider than the card, which pushed Skip off the screen. */
+    .study-answer-form {
+        flex-wrap: wrap;
+    }
+
+    .study-answer-input {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .study-answer-form .study-btn-primary {
+        flex: 1;
+    }
+
+    .study-correct-banner {
+        padding: 14px;
+    }
+
+    /* A key term sits above its definition instead of in a 140px column beside it. */
+    .study-key-term-item {
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .study-key-term-name {
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .study-validity-header {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+}

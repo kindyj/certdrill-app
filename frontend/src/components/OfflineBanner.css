@@ -1,0 +1,19 @@
+/* Sits under the sticky navigation bar (62px tall, z-index 50; its phone menu is 49). */
+.offline-status {
+  position: sticky;
+  top: 62px;
+  z-index: 48;
+}
+
+.offline-banner {
+  margin: 0;
+  padding: 10px 16px;
+  /* The warning tint over the page colour, so text scrolling underneath does not show through. */
+  background: linear-gradient(var(--color-warning-bg), var(--color-warning-bg)), var(--color-bg);
+  border-bottom: 1px solid var(--color-warning-border);
+  color: var(--color-text);
+  font-family: 'Outfit', sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+}

@@ -220,3 +220,54 @@
     font-weight: 600;
     margin-bottom: 2px;
 }
+
+/* ── Small phones (≤480px) ── */
+@media (max-width: 480px) {
+    .about-hero {
+        padding: 56px 18px 48px;
+    }
+
+    .about-hero-sub {
+        font-size: 16px;
+    }
+
+    .about-steps-section {
+        padding: 48px 18px 64px;
+    }
+
+    .about-steps-title {
+        font-size: 26px;
+        margin-bottom: 32px;
+    }
+
+    .about-step {
+        gap: 16px;
+    }
+
+    .about-step-number {
+        width: 44px;
+        height: 44px;
+    }
+
+    /* Keeps the connecting line through the middle of the smaller numbers. */
+    .about-steps-list::before {
+        left: 22px;
+    }
+
+    .about-step-body {
+        padding-top: 10px;
+    }
+
+    .about-features {
+        padding: 40px 0;
+    }
+
+    .about-features-inner {
+        padding: 0 18px;
+    }
+
+    .about-feature-pill {
+        min-width: 0;
+        flex-basis: 100%;
+    }
+}
