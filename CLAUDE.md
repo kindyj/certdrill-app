@@ -75,7 +75,6 @@ All are registered with `{ timezone: 'UTC' }`.
 | `0 2 * * *` | `checkVideoRatings` | alerts on low-rated videos |
 | `0 3 * * *` | `validityCheck` | soft-deletes questions scoring ≤89 (sets `deleted_at`) |
 | `0 4 * * *` | `validateTopic` | topic URLs and currency |
-| `0 9 * * 1` | `linkedinWeeklyPost` | Question of the Week |
 | `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
 
 `labGuideRunner` is commented out on purpose because of its cost per run. Do not re-enable it.
@@ -107,7 +106,7 @@ How many generation calls the four scheduled jobs may make per UTC day, all toge
 
 `validityCheck` (and the admin check-validity route, which has its own copy of the logic) sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. It never touches `user_answers`.
 
-- **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the LinkedIn post, the admin lists, and `validityCheck`'s own candidate query.
+- **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the admin lists, and `validityCheck`'s own candidate query.
 - **`routes/profile.js` and the admin activity feed deliberately do not filter,** so a user's history and streak are unchanged when a question is withdrawn. Do not add the filter there.
 
 ### Subtopics: questions shared between topics
@@ -122,7 +121,7 @@ A subtopic is subject matter more than one topic covers. `subtopics` is one glob
 - **The lab guide identifies a question by its id** (`questionId` in the request), and the topic in the request must serve that question or be the question's own topic. The guide is written from the stored answer, not the one in the request. A request without the id, from a page loaded before the id was sent, is still matched by topic and answer.
 - **Profile figures are per (topic, question).** One answer to a shared question counts under each topic that serves it, so `DISTINCT ON` and window partitions there include `topic_id`. `shared_answered` on a profile topic is how many of its answered questions were generated for another topic.
 - **A topic with linked subtopics generates for the emptiest one** (`functions/subtopicForGeneration.js`): fewest live questions first, leaving out a link already at its `max_questions`. The new question is stored with that subtopic, the model is told the subtopic (`prompts/NewQuestionSubtopicFocus.txt`), and the questions it is shown and checked against are the subtopic's, whichever topic made them, plus the topic's own untagged ones. With no linked subtopic, or all of them at their cap, the topic generates for itself exactly as before. This applies to the scheduled jobs and a user's request alike; the pause, the daily cap and the usage accounting in `generateQuestion` are untouched. Tests: `functions/generateQuestionSubtopic.db.test.js`.
-- **Still by `topic_id`, on purpose:** Study Everything, the daily question, the LinkedIn post, the validity check, the admin question list and activity feed (each names a question's own topic), and the duplicate check in `generateQuestion` for a topic that has no linked subtopic with room.
+- **Still by `topic_id`, on purpose:** Study Everything, the daily question, the validity check, the admin question list and activity feed (each names a question's own topic), and the duplicate check in `generateQuestion` for a topic that has no linked subtopic with room.
 - **The view and its readers are tested against PostgreSQL, not a fake pool:** `routes/sharedQuestions.db.test.js`. A fake pool runs no SQL, and here the SQL is the subject. See "Tests that need a database" below. To change the view or a reader, also compare every affected endpoint before and after with no question tagged; the answers must not change.
 
 ### `topics.expected_exam_questions`

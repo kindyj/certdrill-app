@@ -52,7 +52,6 @@ const checkVideoRatings = require('./functions/checkVideoRatings');
 const generateDeficitQuestion = require('./functions/generateDeficitQuestion');
 const generateNearCompleteQuestion = require('./functions/generateNearCompleteQuestion');
 const generateLowestCountQuestion = require('./functions/generateLowestCountQuestion');
-const linkedinWeeklyPost = require('./functions/linkedinWeeklyPost');
 const validateTopic = require('./functions/validateTopic');
 const sendDailyReminders = require('./functions/sendDailyReminders');
 
@@ -158,11 +157,6 @@ app.get('/ready', async (req, res) => {
         res.status(503).json({ status: 'not-ready', error: err.message });
     }
 });
-
-// Cron: LinkedIn Question of the Week — every Monday at 9 AM UTC
-cron.schedule('0 9 * * 1', () => {
-    linkedinWeeklyPost(pool).catch(err => console.error('[linkedin-cron] Failed:', err));
-}, { timezone: 'UTC' });
 
 // Cron: video rating check at 2 AM UTC daily
 cron.schedule('0 2 * * *', () => {
