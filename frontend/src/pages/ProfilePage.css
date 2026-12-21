@@ -536,3 +536,34 @@
   color: var(--color-text-faint);
   margin: 0;
 }
+
+/* ── Small phones (≤480px) ── */
+@media (max-width: 480px) {
+  .profile-page {
+    padding: 28px 14px 64px;
+  }
+
+  .profile-inner {
+    gap: 24px;
+  }
+
+  .profile-header {
+    padding: 20px;
+  }
+
+  .profile-avatar {
+    width: 52px;
+    height: 52px;
+    font-size: 18px;
+  }
+
+  .profile-name {
+    font-size: 19px;
+  }
+
+  /* An address has no spaces to break at, so it ran past the card's edge. */
+  .profile-email {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+}
