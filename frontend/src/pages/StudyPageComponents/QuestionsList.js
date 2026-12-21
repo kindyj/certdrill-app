@@ -127,12 +127,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       return;
     }
     if (!window.confirm('Are you sure you want to delete this question?')) return;
-    const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      alert(data.message || data.error || 'Error deleting question.');
-      return;
-    }
+    await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' });
     onGenerateQuestion();
   };
 
