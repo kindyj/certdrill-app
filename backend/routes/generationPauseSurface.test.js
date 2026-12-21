@@ -14,6 +14,8 @@ const fakePool = () => ({
     query: async (text) => {
         if (/INSERT INTO users/i.test(text)) return { rows: [{ id: 42 }] };
         if (/FROM user_roles/i.test(text)) return { rows: [{ role: 'admin' }] };
+        // resolveUser has just upserted the caller, so their users row always exists.
+        if (/SELECT time_zone FROM users/i.test(text)) return { rows: [{ time_zone: null }] };
         return { rows: [] };
     },
 });
