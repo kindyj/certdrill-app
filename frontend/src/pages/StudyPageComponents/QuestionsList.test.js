@@ -610,27 +610,126 @@ describe('rating confidence', () => {
     expect(find(c, '.study-stats-bar').textContent).toContain('2 / 3');
   });
 
-  test('two quick ratings, the first rejected and the second saved: shown as recorded, with no message', async () => {
-    const first = deferred();
-    const second = deferred();
+  test('two quick clicks on a rating send it once and count it once in the total', async () => {
+    const pending = deferred();
     serve({
       'POST /api/questions/7': () => reply(201, { userAnswerId: 122 }),
-      'POST /api/confidence/7': [() => first.promise, () => second.promise],
+      'POST /api/confidence/7': () => pending.promise,
     });
     const c = await show();
     await answerCorrectly(c);
     await click(button(c, 'High'));
     await click(button(c, 'High'));
+    await click(button(c, 'Low'));
+
+    expect(sent('POST /api/confidence/7').map((call) => call.body)).toEqual([{ userAnswerId: 122, confidence: 3 }]);
+    for (const label of ['Low', 'Medium', 'High']) {
+      expect(button(c, label).disabled).toBe(true);
+    }
+
+    pending.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(count('POST /api/confidence/7')).toBe(1);
+    expect(text(c)).toContain('Confidence recorded ✓');
+    expect(find(c, '.study-stats-bar').textContent).toContain('3 / 3');
+  });
+
+  test('after a rejected rating the buttons can be used again', async () => {
+    const first = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 126 }),
+      'POST /api/confidence/7': [() => first.promise, () => reply(200, { message: 'Confidence level recorded successfully' })],
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'Medium'));
+    expect(button(c, 'Medium').disabled).toBe(true);
 
     first.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
     await settle();
     expect(alerts(c)).toEqual(['Your confidence rating was not saved. Please try again.']);
+    for (const label of ['Low', 'Medium', 'High']) {
+      expect(button(c, label).disabled).toBe(false);
+    }
+
+    await click(button(c, 'Medium'));
+    expect(count('POST /api/confidence/7')).toBe(2);
+    expect(text(c)).toContain('Confidence recorded ✓');
+    expect(find(c, '.study-stats-bar').textContent).toContain('2 / 3');
+  });
+
+  test('a rating still saving when the learner moves on leaves the next question free to rate', async () => {
+    const rating = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 127 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 128 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/confidence/7': () => rating.promise,
+      'POST /api/confidence/8': () => reply(200, { message: 'Confidence level recorded successfully' }),
+    });
+    const c = await show({ questions: [QUESTION, OTHER_QUESTION] });
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    await click(button(c, 'Next Question →'));
+    await chooseAnswer(c, '22');
+    await click(button(c, 'Submit Answer'));
+
+    expect(button(c, 'Low').disabled).toBe(false);
+    await click(button(c, 'Low'));
+    expect(sent('POST /api/confidence/8').map((call) => call.body)).toEqual([{ userAnswerId: 128, confidence: 1 }]);
+    expect(text(c)).toContain('Confidence recorded ✓');
+  });
+
+  test("a late reply for the last question's rating leaves the next question's rating saving", async () => {
+    const first = deferred();
+    const second = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 132 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 133 }),
+      'GET /api/questions/3': () => reply(200, [OTHER_QUESTION]),
+      'POST /api/confidence/7': () => first.promise,
+      'POST /api/confidence/8': () => second.promise,
+    });
+    const c = await show({ questions: [QUESTION, OTHER_QUESTION] });
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+    await click(button(c, 'Next Question →'));
+    await chooseAnswer(c, '22');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'High'));
+    expect(button(c, 'High').disabled).toBe(true);
+
+    first.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
+    await settle();
+    expect(button(c, 'High').disabled).toBe(true);
+    await click(button(c, 'High'));
+    expect(count('POST /api/confidence/8')).toBe(1);
 
     second.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: 'Confidence level recorded successfully' }) });
     await settle();
     expect(text(c)).toContain('Confidence recorded ✓');
-    expect(alerts(c)).toEqual([]);
-    expect(find(c, '.study-stats-bar').textContent).toContain('3 / 3');
+  });
+
+  test('a rating still saving when the list changes leaves the new list free to rate', async () => {
+    const rating = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 129 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 130 }),
+      'POST /api/confidence/7': () => rating.promise,
+      'POST /api/confidence/8': () => reply(200, { message: 'Confidence level recorded successfully' }),
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    await click(button(c, 'High'));
+
+    await view.rerender(<QuestionsList {...props({ questions: [OTHER_QUESTION] })} />);
+    await chooseAnswer(c, '22');
+    await click(button(c, 'Submit Answer'));
+
+    expect(button(c, 'High').disabled).toBe(false);
+    await click(button(c, 'High'));
+    expect(sent('POST /api/confidence/8').map((call) => call.body)).toEqual([{ userAnswerId: 130, confidence: 3 }]);
+    expect(text(c)).toContain('Confidence recorded ✓');
   });
 
   // The learner rates, then moves to the next question before the rating's reply arrives.
@@ -938,6 +1037,73 @@ describe('the quality warning', () => {
 
     expect(button(warning, 'Delete')).not.toBeNull();
     expect(button(warning, 'Replace')).toBeNull();
+  });
+});
+
+describe('replacing a question', () => {
+  const INCOMPLETE = { ...QUESTION, explanation: '' };
+  const NOT_DELETED = 'The question was not deleted, so no new question was generated. Please try again.';
+
+  // An admin answers a question with a missing explanation, so Replace shows, and confirms the delete.
+  async function revealForReplace(deleteReply) {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 131 }),
+      'DELETE /api/questions/7': deleteReply,
+    });
+    mockUseRoles.mockReturnValue({ generationPaused: false, isAdmin: true });
+    window.confirm = jest.fn(() => true);
+    const onGenerateQuestion = jest.fn();
+    const c = await show({ questions: [INCOMPLETE], isAdmin: true, onGenerateQuestion });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    return { c, onGenerateQuestion };
+  }
+
+  function replaceButton(c) {
+    return button(find(c, '.study-quality-warning'), 'Replace');
+  }
+
+  test('a delete the server rejects stops Replace: nothing is generated, the question stays, and the admin is told', async () => {
+    const { c, onGenerateQuestion } = await revealForReplace(() => reply(500, { success: false, message: 'Error deleting question' }));
+    await click(replaceButton(c));
+
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(count('DELETE /api/questions/7')).toBe(1);
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledTimes(1);
+    expect(window.alert).toHaveBeenCalledWith(NOT_DELETED);
+    expect(text(c)).toContain('Which port does HTTPS use by default?');
+    expect(replaceButton(c)).not.toBeNull();
+  });
+
+  test('a delete that gets no response stops Replace: nothing is generated, the question stays, and the admin is told', async () => {
+    const { c, onGenerateQuestion } = await revealForReplace(() => networkError());
+    await click(replaceButton(c));
+
+    expect(count('DELETE /api/questions/7')).toBe(1);
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledTimes(1);
+    expect(window.alert).toHaveBeenCalledWith(NOT_DELETED);
+    expect(text(c)).toContain('Which port does HTTPS use by default?');
+    expect(replaceButton(c)).not.toBeNull();
+  });
+
+  test('a delete the server confirms asks for a new question', async () => {
+    const { c, onGenerateQuestion } = await revealForReplace(() => reply(200, { success: true, message: 'Question deleted successfully' }));
+    await click(replaceButton(c));
+
+    expect(count('DELETE /api/questions/7')).toBe(1);
+    expect(onGenerateQuestion).toHaveBeenCalledTimes(1);
+    expect(window.alert).not.toHaveBeenCalled();
+  });
+
+  test('cancelling the confirmation deletes nothing and generates nothing', async () => {
+    const { c, onGenerateQuestion } = await revealForReplace(() => reply(200, { success: true }));
+    window.confirm = jest.fn(() => false);
+    await click(replaceButton(c));
+
+    expect(count('DELETE /api/questions/7')).toBe(0);
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
   });
 });
 
