@@ -37,6 +37,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const [flagError, setFlagError] = useState(null);
   const [answerSaving, setAnswerSaving] = useState(false);
   const [answerError, setAnswerError] = useState(null);
+  const [confidenceSaving, setConfidenceSaving] = useState(false);
   const [confidenceError, setConfidenceError] = useState(null);
   const [adminError, setAdminError] = useState(null);
 
@@ -88,6 +89,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setFlagError(null);
     setAnswerSaving(false);
     setAnswerError(null);
+    setConfidenceSaving(false);
     setConfidenceError(null);
     setAdminError(null);
   }, [questions]);
@@ -147,7 +149,16 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       return;
     }
     if (!window.confirm('Are you sure you want to delete this question?')) return;
-    await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' });
+    // A new question is asked for only once the server confirms the delete. Otherwise the
+    // question stays on the card and nothing is generated.
+    const result = await settleWrite(
+      authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' }),
+      'The question was not deleted, so no new question was generated.'
+    );
+    if (!result.ok) {
+      alert(result.message);
+      return;
+    }
     onGenerateQuestion();
   };
 
@@ -302,11 +313,14 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     triggerPrefetch();
   };
 
+  // The confidence buttons stay disabled until the reply arrives, so a second click cannot
+  // send the rating again or count it twice in the total.
   const rateConfidence = async (confidenceValue) => {
     const load = questionLoadRef.current;
     const list = questionsRef.current;
     const question = currentQuestion;
     const confidence = parseInt(confidenceValue, 10);
+    setConfidenceSaving(true);
     setConfidenceError(null);
     const result = await settleWrite(
       authFetch(`${process.env.REACT_APP_API_URL}/api/confidence/${question.id}`, {
@@ -322,6 +336,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     }
     // Whether it saved is shown only on the question it was for.
     if (questionLoadRef.current !== load) return;
+    setConfidenceSaving(false);
     if (!result.ok) {
       setConfidenceError(result.message);
       return;
@@ -364,6 +379,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setFlagError(null);
     setAnswerSaving(false);
     setAnswerError(null);
+    setConfidenceSaving(false);
     setConfidenceError(null);
     setAdminError(null);
     const prefetched = prefetchRef.current;
@@ -543,9 +559,9 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                 <>
                   <p className="study-correct-sub">How confident were you? (Previous: {currentQuestion.last_confidence})</p>
                   <div className="study-confidence-btns">
-                    <button className="study-confidence-btn low" onClick={() => rateConfidence(1)}>Low</button>
-                    <button className="study-confidence-btn medium" onClick={() => rateConfidence(2)}>Medium</button>
-                    <button className="study-confidence-btn high" onClick={() => rateConfidence(3)}>High</button>
+                    <button className="study-confidence-btn low" onClick={() => rateConfidence(1)} disabled={confidenceSaving}>Low</button>
+                    <button className="study-confidence-btn medium" onClick={() => rateConfidence(2)} disabled={confidenceSaving}>Medium</button>
+                    <button className="study-confidence-btn high" onClick={() => rateConfidence(3)} disabled={confidenceSaving}>High</button>
                   </div>
                   {confidenceError && <p className="study-save-error" role="alert">{confidenceError}</p>}
                 </>
