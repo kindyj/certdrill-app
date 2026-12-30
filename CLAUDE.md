@@ -36,6 +36,7 @@ git config core.hooksPath .githooks   # once per clone: pre-push (blocks master)
 
 A pull request merges when four required checks are green: **`secret-scan`, `backend`, `frontend`, `schema-drift`**, the four jobs in `.github/workflows/ci.yml`.
 
+- **Actions in `.github/workflows/` are pinned to full commit SHAs with the version in a trailing comment, and the CI database image is pinned by digest;** Dependabot (`.github/dependabot.yml`) proposes the action bumps, not the image digest's.
 - **Adding a job to `ci.yml` does not make it required.** The contexts list in branch protection does.
 - **Strict means up to date with `master`.** After any merge, every other open pull request must be updated (`gh pr update-branch N`) and pass again, so a stack merges one at a time.
 - **`schema-drift` fails a branch whose `backend/migrations/` is ahead of production.** It reads `GET /ready` on the live app, needs no secret, and fails closed when it cannot read the answer. It blocks every pull request while any migration is unapplied.
