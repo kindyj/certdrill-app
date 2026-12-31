@@ -93,7 +93,7 @@ Public, before auth, read by the homepage teaser. Each UTC day it serves one liv
 - **Withdrawing the pick or its topic** makes the re-read miss. The bank is ranked again and everyone moves to the next question for the date, which stays for the rest of the day even if the first is restored.
 - **An empty or failed ranking is not remembered;** the next request ranks again.
 - **A question added during the day does not displace the pick.** After a restart it does if it ranks first for the date, 1 chance in N+1 per added question for a bank of N. No column reliably records when a question was created, so the ranking cannot leave out the day's additions. Two processes that rank at different times can differ for the same reason.
-- **The date comes from the app's clock** (`toISOString`), so tests set it with node:test's Date mock: `routes/dailyQuestion.db.test.js`.
+- **The date comes from the app's clock** (`toISOString`), so tests set it with node:test's Date mock: `routes/dailyQuestion.db.test.js`, and `routes/dailyQuestion.test.js` for requests that finish out of order.
 
 ### Whether the scheduled AI jobs still work: `GET /health/ai`
 
