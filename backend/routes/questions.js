@@ -3,14 +3,21 @@ const resolveUser = require('../middleware/resolveUser');
 const fetchTopYouTubeVideo = require('../functions/callYoutube');
 const fetchTopYouTubeVideoShort = require('../functions/callYoutubeShort');
 const { scheduleOnAnswer, scheduleOnConfidence } = require('../functions/srs');
+const { latestConfidence } = require('../functions/latestConfidence');
 const { isLimited, claimServes } = require('../functions/freeQuestionLimit');
+
+// Both study queries return `last_confidence`, the learner's latest confidence in the
+// question (functions/latestConfidence.js), for display: Study's "Previous" label and
+// pace bars. `best_confidence`, the highest rating ever given, only breaks ties in the
+// order and is not returned.
 
 const getQuestionsQuery = `
 WITH last_answered AS (
     SELECT
         question_id,
         MAX(answered_at) AS last_answered_at,
-        MAX(confidence) AS last_confidence
+        MAX(confidence) AS best_confidence,
+        ${latestConfidence('user_answers')} AS last_confidence
     FROM
         user_answers
     WHERE
@@ -62,10 +69,10 @@ WHERE
 ORDER BY
     -- issue #28: due & never-scheduled questions first, then most-overdue. A row
     -- with no schedule (unseen, or answered before SRS existed) is treated as
-    -- due-now. last_confidence stays the MAX tiebreak — display is unchanged.
+    -- due-now. best_confidence is only a tiebreak.
     (s.next_review_at IS NULL OR s.next_review_at <= NOW()) DESC,
     COALESCE(s.next_review_at, '1970-01-01') ASC,
-    COALESCE(la.last_confidence, 0) ASC,
+    COALESCE(la.best_confidence, 0) ASC,
     COALESCE(la.last_answered_at, '1970-01-01') ASC;
 `;
 
@@ -75,7 +82,8 @@ WITH last_answered AS (
     SELECT
         question_id,
         MAX(answered_at)  AS last_answered_at,
-        MAX(confidence)   AS last_confidence
+        MAX(confidence)   AS best_confidence,
+        ${latestConfidence('user_answers')} AS last_confidence
     FROM user_answers
     WHERE user_id = $1
     GROUP BY question_id
@@ -101,9 +109,9 @@ WHERE q.deleted_at IS NULL   -- issue #61: never serve a soft-deleted question${
 ORDER BY
     -- issue #28: due & never-scheduled questions fill the LIMIT 50 sample first,
     -- so a lapsed question can no longer fall outside it. RANDOM() shuffles only
-    -- within a band; last_confidence stays the MAX tiebreak (display unchanged).
+    -- within a band and best_confidence.
     (s.next_review_at IS NULL OR s.next_review_at <= NOW()) DESC,
-    COALESCE(la.last_confidence, 0) ASC,
+    COALESCE(la.best_confidence, 0) ASC,
     RANDOM()
 LIMIT 50
 `;
@@ -292,7 +300,7 @@ module.exports = (pool) => {
 
     // Documented as a 1-3 scale (Low/Medium/High) but the column is a bare integer
     // with no CHECK, so an out-of-range value persisted and then skewed that user's
-    // own progress bars and study ordering (ORDER BY COALESCE(last_confidence, 0)).
+    // own progress bars and study ordering (ORDER BY COALESCE(best_confidence, 0)).
     if (!Number.isInteger(confidence) || confidence < 1 || confidence > 3) {
       return res.status(400).json({ error: 'confidence must be an integer between 1 and 3.' });
     }

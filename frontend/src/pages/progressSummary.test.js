@@ -75,6 +75,11 @@ test('a one-day window states values without a change', () => {
     .toBe('No answers yet, so no accuracy. Confidence 0 points.');
 });
 
+test('confidence that fell is reported as down', () => {
+  expect(summarize(series({ confidence: { 0: 12, 10: 15, 20: 9 }, accuracy: { 0: 80 } })))
+    .toBe('Accuracy 80%, unchanged since Nov 21. Confidence 9 points, down 3 points since Nov 21.');
+});
+
 test('an empty series', () => {
   expect(summarize([])).toBe('No history in this period.');
 });
