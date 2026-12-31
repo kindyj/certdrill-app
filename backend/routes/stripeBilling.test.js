@@ -14,7 +14,7 @@ const RealStripe = require('stripe');
 const { TEST_SECRET_KEY, installFakeStripe, withStripeEnv, listen, captureConsole } = require('./stripeWebhook.testutil');
 const fakeStripe = installFakeStripe();
 const createSession = fakeStripe.createSession;
-const { checkoutLimiter, portalLimiter, MAX_PER_WINDOW } = require('../middleware/stripeLimiters');
+const { checkoutLimiter, portalLimiter, MAX_PER_WINDOW, WINDOW_MS } = require('../middleware/stripeLimiters');
 const { CHECKOUT_ATTEMPT_MS } = require('../functions/stripeCheckout');
 
 beforeEach(() => {
@@ -38,8 +38,6 @@ const lineStarting = (start) => {
 const LINES = [
     'app.use(express.json());',
     "app.use('/api', auth);",
-    "app.post('/api/stripe/checkout',",
-    "app.post('/api/stripe/portal',",
     "app.use('/api/stripe', ",
 ].map(lineStarting).sort((a, b) => SERVER.indexOf(a) - SERVER.indexOf(b));
 
@@ -69,8 +67,7 @@ async function withApp(users, fn, settings = {}) {
         return next();
     };
     const requireFromServer = (name) => require(path.join(__dirname, '..', name));
-    new Function('app', 'express', 'auth', 'checkoutLimiter', 'portalLimiter', 'require', 'pool', LINES.join('\n'))(
-        app, express, auth, checkoutLimiter, portalLimiter, requireFromServer, fakePool(users));
+    new Function('app', 'express', 'auth', 'require', 'pool', LINES.join('\n'))(app, express, auth, requireFromServer, fakePool(users));
     const server = await listen(app);
     // node:http rather than fetch, which refuses some local ports.
     const post = (route, oid, body = {}) => new Promise((resolve, reject) => {
@@ -238,9 +235,15 @@ test('both routes need a signed-in user', () => withApp({}, async (post) => {
     assert.equal(fakeStripe.sessions.length, 0);
 }));
 
-// Through server.js's own lines, so removing a limiter there fails these.
+test('a checkout attempt lasts 5 minutes, and the limiters allow 10 requests in 15 minutes', () => {
+    assert.equal(CHECKOUT_ATTEMPT_MS, 300_000);
+    assert.equal(MAX_PER_WINDOW, 10);
+    assert.equal(WINDOW_MS, 900_000);
+});
+
+// Against the real router on server.js's own mount line, so removing a limiter fails these.
 for (const [route, body, other] of [['checkout', { plan: 'monthly' }, 'portal'], ['portal', {}, 'checkout']]) {
-    test(`server.js limits ${route} per user, counting refused requests, and separately from ${other}`, () => {
+    test(`the ${route} route is limited per user, counting refused requests, and separately from ${other}`, () => {
         const oid = `li-${route}`;
         return withApp({ [oid]: { id: 71, customer: 'cus_test_71' }, [`${oid}-2`]: { id: 72, customer: 'cus_test_72' } }, async (post) => {
             fakeStripe.createSession = async () => { throw new RealStripe.errors.StripeConnectionError({ message: 'reset' }); };
@@ -250,7 +253,10 @@ for (const [route, body, other] of [['checkout', { plan: 'monthly' }, 'portal'],
             fakeStripe.createSession = createSession;
             const limited = await post(route, oid, body);
             assert.equal(limited.status, 429);
-            assert.match(limited.body.error, /try again in about \d+ minutes?/);
+            assert.match(limited.body.error, /try again in about 15 minutes\./);
+            for (const form of [`/${route}`, `${route}/`, route.toUpperCase()]) {
+                assert.equal((await post(form, oid, body)).status, 429, form);
+            }
             assert.equal(fakeStripe.sessions.length, MAX_PER_WINDOW, 'a limited request does not reach Stripe');
 
             assert.equal((await post(route, `${oid}-2`, body)).status, 200, 'another user has a separate count');

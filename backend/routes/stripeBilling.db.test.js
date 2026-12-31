@@ -4,7 +4,7 @@ const { databaseTestsSkipped, withRolledBackTransaction } = require('../function
 
 // Which stored customer the portal opens for, on the real SQL. The routes themselves are
 // tested in stripeBilling.test.js.
-const { stripeCustomerOf } = require('../functions/stripeSubscriptions');
+const { stripeCustomerOf, ENTITLED_STATUSES } = require('../functions/stripeSubscriptions');
 
 const skip = databaseTestsSkipped();
 const LEARNER = 900201;
@@ -36,6 +36,15 @@ test('a subscription that has not ended comes before one that has, even with an 
             ['a_ended', LEARNER, ended, 300],
             ['b_past_due', LEARNER, 'past_due', 5],
         ], async (pool) => assert.equal(await stripeCustomerOf(pool, LEARNER), 'cus_b_past_due', ended));
+    }
+});
+
+test('a subscription in an entitled status comes before a past_due one, even with an earlier period end', { skip }, async () => {
+    for (const entitled of ENTITLED_STATUSES) {
+        await withSubscriptions([
+            ['a_past_due', LEARNER, 'past_due', 300],
+            ['b_entitled', LEARNER, entitled, 20],
+        ], async (pool) => assert.equal(await stripeCustomerOf(pool, LEARNER), 'cus_b_entitled', entitled));
     }
 });
 

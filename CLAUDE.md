@@ -148,7 +148,7 @@ Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimi
 - **A limiter is proven only by a test that receives a 429** (`aiLimiters.test.js`, `feedbackLimiter.test.js`). "The server booted" proves nothing.
 - **Test the wiring too:** lift the literal mount line out of `server.js` at run time and run it against `app.listen(0)`, so removing the limiter from `server.js` fails the test. Run the negative half and confirm it fails.
 - **The two admin limiters and the two Stripe ones are plain `rateLimit()` and keep every admitted hit,** because their outside call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
-- **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
+- **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route. `checkoutLimiter` and `portalLimiter` are inline on their routes too.
 
 ### Subscriptions: Stripe's webhook and `isSubscribed`
 
@@ -168,8 +168,8 @@ Stripe tells the app about subscriptions through `POST /api/stripe/webhook` (`ro
 - **What a session holds comes from the token and the server's settings, never from the request.** The body only names a plan. The user reference goes in both `subscription_data.metadata.user_id` and `client_reference_id`, because the webhook matches by the first and checks the second against it. Subscriptions are created only through this route.
 - **The checkout uses Managed Payments (Stripe is the merchant of record), which refuses the session parameters it controls itself,** such as `automatic_tax`, `payment_method_types` and `invoice_creation`. Check [Stripe's list](https://docs.stripe.com/payments/managed-payments/update-checkout) before adding a parameter to `functions/stripeCheckout.js`; the tests replace Stripe and would not notice.
 - **A checkout attempt is identical parameters within one 5-minute clock window,** and its idempotency key is a hash of the two, so a retry gets the session already created. Stripe repeats a key's first answer, a stored 500 or a finished session included, so keep the window short.
-- **Each checkout makes a new Stripe customer,** so a user who subscribed again has several. `stripeCustomerOf` picks the one whose subscription has not ended, then the latest period.
-- **Both routes are limited per user in `middleware/stripeLimiters.js` with plain `rateLimit()`,** so every admitted request counts and the limit bounds the calls to Stripe. Each has its own bucket, so a used-up checkout never blocks the portal, where a subscription is cancelled.
+- **Each checkout makes a new Stripe customer,** so a user who subscribed again has several. `stripeCustomerOf` picks the one whose subscription is in an entitled status (`ENTITLED_STATUSES`, as `isSubscribed` uses), then one that has not ended, then the latest period.
+- **Both routes are limited per user with plain `rateLimit()` (`middleware/stripeLimiters.js`), applied inline on each route in `routes/stripeBilling.js`,** so every admitted request counts and the limit bounds the calls to Stripe. Each has its own bucket, so a used-up checkout never blocks the portal, where a subscription is cancelled.
 
 ### Feedback is also the admin alert queue
 

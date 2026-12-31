@@ -2,6 +2,7 @@ const { rateLimit } = require('express-rate-limit');
 const { keyGenerator } = require('./aiLimiters');
 
 // The limiters for POST /api/stripe/checkout and POST /api/stripe/portal, keyed per user.
+// routes/stripeBilling.js applies each one on its route.
 //
 // Plain rateLimit(), not chargeUnlessFailed: each route calls Stripe before it answers, so
 // an answer of 400 or more can come after the call. Every admitted request counts,
@@ -30,4 +31,4 @@ const options = {
 const checkoutLimiter = rateLimit(options);
 const portalLimiter = rateLimit(options);
 
-module.exports = { checkoutLimiter, portalLimiter, MAX_PER_WINDOW };
+module.exports = { checkoutLimiter, portalLimiter, MAX_PER_WINDOW, WINDOW_MS };

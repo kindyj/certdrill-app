@@ -1,5 +1,6 @@
 const express = require('express');
 const resolveUser = require('../middleware/resolveUser');
+const { checkoutLimiter, portalLimiter } = require('../middleware/stripeLimiters');
 const { stripeClient, describeStripeError } = require('../functions/stripeClient');
 const { isSubscribed, stripeCustomerOf } = require('../functions/stripeSubscriptions');
 const {
@@ -27,7 +28,7 @@ const {
 //
 // The user comes from the token, and the customer from that user's stored subscriptions,
 // never from the request. Neither the request body nor a Stripe error's message is logged.
-// server.js mounts a per-user limiter on each route (middleware/stripeLimiters.js).
+// Each route carries its own per-user limiter (middleware/stripeLimiters.js).
 
 module.exports = (pool) => {
     const router = express.Router();
@@ -46,7 +47,7 @@ module.exports = (pool) => {
         return res.json({ url: session.url });
     }
 
-    router.post('/checkout', async (req, res) => {
+    router.post('/checkout', checkoutLimiter, async (req, res) => {
         const plan = req.body?.plan;
         if (!isPlan(plan)) return res.status(400).json({ error: 'invalid_plan' });
 
@@ -63,7 +64,7 @@ module.exports = (pool) => {
         return answerWithSession(res, 'checkout', () => stripe.checkout.sessions.create(params, { idempotencyKey }));
     });
 
-    router.post('/portal', async (req, res) => {
+    router.post('/portal', portalLimiter, async (req, res) => {
         const stripe = stripeClient();
         const origin = frontendOrigin();
         if (!stripe || !origin) return unavailable(res);

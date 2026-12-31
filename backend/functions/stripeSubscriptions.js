@@ -79,17 +79,17 @@ const STRIPE_CUSTOMER_SQL = `
     SELECT stripe_customer_id
     FROM stripe_subscriptions
     WHERE user_id = $1
-    ORDER BY status = ANY($2::text[]), current_period_end DESC NULLS LAST, id
+    ORDER BY status = ANY($2::text[]) DESC, status = ANY($3::text[]), current_period_end DESC NULLS LAST, id
     LIMIT 1`;
 
 /**
  * The Stripe customer whose portal the user is sent to. Each checkout makes a new customer,
- * so a user who subscribed again has several: a subscription that has not ended comes first,
- * then the latest period.
+ * so a user who subscribed again has several: a subscription in an entitled status comes
+ * first, then one that has not ended, then the latest period.
  * @returns {Promise<string|null>} null when no subscription is stored for the user.
  */
 async function stripeCustomerOf(pool, userId) {
-    const { rows } = await pool.query(STRIPE_CUSTOMER_SQL, [userId, ENDED_STATUSES]);
+    const { rows } = await pool.query(STRIPE_CUSTOMER_SQL, [userId, ENTITLED_STATUSES, ENDED_STATUSES]);
     return rows[0]?.stripe_customer_id ?? null;
 }
 
