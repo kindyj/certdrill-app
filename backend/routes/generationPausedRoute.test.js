@@ -27,7 +27,7 @@ require.cache[generateQuestionPath] = {
     loaded: true,
     exports: async (pool, topicId, opts) => {
         calls.push({ topicId, opts });
-        return [{ id: 5, question_text: 'stub question' }];
+        return [{ id: 5, question_text: 'stub question', correct_answer: 'stub answer' }];
     },
 };
 
@@ -130,7 +130,9 @@ test('not paused: 200, handler runs, and the quota IS spent', async () => {
         await withPause(undefined, async () => {
             const res = await fetch(`http://127.0.0.1:${port}/api/questions/chatgpt/generate/7`);
             assert.equal(res.status, 200);
-            assert.deepEqual(await res.json(), { newQuestion: 'stub question' });
+            const text = await res.text();
+            assert.deepEqual(JSON.parse(text), { success: true });
+            assert.doesNotMatch(text, /stub/, 'the answer carries nothing of the question');
             await settle();
         });
         assert.equal(calls.length, 1);
@@ -153,7 +155,7 @@ test('the scheduled daily cap does not apply here: cap 0 still generates for the
         await withPause(undefined, async () => {
             const res = await fetch(`http://127.0.0.1:${port}/api/questions/chatgpt/generate/7`);
             assert.equal(res.status, 200);
-            assert.deepEqual(await res.json(), { newQuestion: 'stub question' });
+            assert.deepEqual(await res.json(), { success: true });
             await settle();
         });
         assert.equal(calls.length, 1);
