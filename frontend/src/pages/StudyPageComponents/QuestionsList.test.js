@@ -923,6 +923,17 @@ describe('the confidence in each question is its latest state', () => {
     expect(total(c)).toContain('0 / 3');
   });
 
+  test('a question that was not in the loaded list shows the confidence it came with', async () => {
+    serve({
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 146 }),
+      'GET /api/questions/random': () => reply(200, [{ ...ANSWERED_OTHER, last_confidence: 2 }]),
+    });
+    const c = await show({ questions: [ANSWERED], isRandomMode: true });
+    await click(button(c, 'Load More Questions'));
+    await submit(c, '22');
+    expect(text(c)).toContain('Previous: 2');
+  });
+
   test('a wrong answer that saves after the learner has moved on still counts in the total', async () => {
     const pending = deferred();
     serve({
