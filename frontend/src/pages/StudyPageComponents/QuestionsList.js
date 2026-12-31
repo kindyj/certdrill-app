@@ -38,7 +38,9 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const [userAnswerId, setUserAnswerId] = useState(null);
   const [submittedConfidence, setSubmittedConfidence] = useState(false);
   const [showFurtherLearning, setShowFurtherLearning] = useState(false);
-  const [totalConfidence, setTotalConfidence] = useState(0);
+  // The latest confidence in each question, by question id: the loaded list's, updated by
+  // each saved rating (its value) and each saved wrong answer (0), as the server does.
+  const [confidenceById, setConfidenceById] = useState({});
   const [similarity, setSimilarity] = useState(null);
   const [sentTypedAnswer, setSentTypedAnswer] = useState(false);
   const [localAnsweredIds, setLocalAnsweredIds] = useState(new Set());
@@ -61,7 +63,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   // learner has moved on, even to the same question loaded again, sees a different count
   // and leaves the card alone.
   const questionLoadRef = useRef(0);
-  // The list the confidence total was counted from.
+  // The list confidenceById was started from.
   const questionsRef = useRef(questions);
 
   useEffect(() => {
@@ -110,7 +112,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       setIsAnswerVisible(false);
     }
     setSubmittedConfidence(false);
-    setTotalConfidence(questions.reduce((acc, q) => acc + q.last_confidence, 0));
+    setConfidenceById(Object.fromEntries(questions.map(q => [q.id, q.last_confidence])));
     setShowFurtherLearning(false);
     setSentTypedAnswer(false);
     setLocalAnsweredIds(new Set());
@@ -320,6 +322,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   // in place, so the learner can retry.
   const sendAnswer = async () => {
     const load = questionLoadRef.current;
+    const list = questionsRef.current;
     const question = currentQuestion;
     const answer = selectedAnswer;
     const isCorrect = answer === question.correct_answer;
@@ -337,6 +340,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       'Your answer was not saved.'
     );
     clearTimeout(timeoutId);
+    // A saved wrong answer resets the question's confidence even if the learner has moved on.
+    if (result.ok && !isCorrect && questionsRef.current === list) {
+      setConfidenceById(prev => ({ ...prev, [question.id]: 0 }));
+    }
     if (questionLoadRef.current !== load) return;
     setAnswerSaving(false);
     if (!result.ok) {
@@ -370,7 +377,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     );
     // A saved rating counts toward this list's total even if the learner has moved on.
     if (result.ok && questionsRef.current === list) {
-      setTotalConfidence(prev => prev - question.last_confidence + confidence);
+      setConfidenceById(prev => ({ ...prev, [question.id]: confidence }));
     }
     // Whether it saved is shown only on the question it was for.
     if (questionLoadRef.current !== load) return;
@@ -473,6 +480,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     (isAnswerVisible || answeredThisUtcDay(currentQuestion));
 
   const totalQuestions = questions.length;
+  const totalConfidence = Object.values(confidenceById).reduce((acc, confidence) => acc + confidence, 0);
   const neededConfidence = totalQuestions * 3;
   const confidencePct = neededConfidence > 0 ? Math.min((totalConfidence / neededConfidence) * 100, 100) : 0;
 
@@ -612,7 +620,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
               <p className="study-correct-title">Correct!</p>
               {!submittedConfidence ? (
                 <>
-                  <p className="study-correct-sub">How confident were you? (Previous: {currentQuestion.last_confidence})</p>
+                  <p className="study-correct-sub">How confident were you? (Previous: {confidenceById[currentQuestion.id] ?? currentQuestion.last_confidence})</p>
                   <div className="study-confidence-btns">
                     <button className="study-confidence-btn low" onClick={() => rateConfidence(1)} disabled={confidenceSaving}>Low</button>
                     <button className="study-confidence-btn medium" onClick={() => rateConfidence(2)} disabled={confidenceSaving}>Medium</button>

@@ -1,5 +1,6 @@
 const express = require('express');
 const resolveUser = require('../middleware/resolveUser');
+const { latestConfidence } = require('../functions/latestConfidence');
 
 // Every day on this page (study days, today's confidence, the streak, the history
 // chart) runs from midnight to midnight in the time zone saved on the user
@@ -98,38 +99,34 @@ module.exports = (pool) => {
           ORDER BY g.goal_date ASC
         `, [userId]),
 
-        // Confidence per topic, on a per-QUESTION basis (MAX confidence per question,
-        // then summed). user_answers is attempt-level — there is no unique constraint on
-        // (user_id, question_id), the answer route is a bare append, and the study loop
-        // re-serves questions you have already seen ordered by lowest confidence — so a
-        // flat SUM(ua.confidence) counted every re-answer again and let a topic's
-        // confidence_total sail past its question_count*3 cap. MAX-per-question mirrors the
-        // study loop (questions.js:11,61 rank on MAX(confidence) GROUP BY question_id) and
-        // StudyPage's pace bar, so Profile and Study finally agree. See #59.
-        // (MAX keeps a mastered-then-forgotten question counted at its peak — the lapse
-        //  overstatement is real but is tracked separately as #28, not this fix.)
+        // Confidence per topic, on a per-QUESTION basis: each question's latest confidence
+        // (functions/latestConfidence.js), then summed. user_answers is attempt-level, so
+        // a flat SUM(ua.confidence) would count every re-answer again and pass the topic's
+        // question_count*3 cap (#59). The study queries return the same value as
+        // `last_confidence`, so Profile and Study's pace bars agree. See #91.
         pool.query(`
           SELECT topic_id, COALESCE(SUM(q_conf), 0) as confidence_total
           FROM (
-            SELECT tq.topic_id, MAX(ua.confidence) AS q_conf
+            SELECT tq.topic_id, ${latestConfidence('ua')} AS q_conf
             FROM user_answers ua
             JOIN topic_questions tq ON tq.question_id = ua.question_id
-            WHERE ua.user_id = $1 AND ua.confidence IS NOT NULL
+            WHERE ua.user_id = $1
             GROUP BY tq.topic_id, ua.question_id
           ) per_q
           GROUP BY topic_id
         `, [userId]),
 
-        // Same per-question MAX basis, scoped to today. Not currently rendered by the
-        // client, but fixed alongside confidence_total so the two never disagree if a
-        // future caller uses it. See #59.
+        // Same per-question basis, over today's answers only: a question rated today and
+        // then answered wrong today adds 0. Not currently rendered by the client, but kept
+        // on the same basis as confidence_total so the two never disagree if a future
+        // caller uses it.
         pool.query(`
           SELECT topic_id, COALESCE(SUM(q_conf), 0) as today_confidence
           FROM (
-            SELECT tq.topic_id, MAX(ua.confidence) AS q_conf
+            SELECT tq.topic_id, ${latestConfidence('ua')} AS q_conf
             FROM user_answers ua
             JOIN topic_questions tq ON tq.question_id = ua.question_id
-            WHERE ua.user_id = $1 AND ua.confidence IS NOT NULL
+            WHERE ua.user_id = $1
               AND ${localDate('ua.answered_at')} = ${LOCAL_TODAY}
             GROUP BY tq.topic_id, ua.question_id
           ) per_q
@@ -245,7 +242,7 @@ module.exports = (pool) => {
           SELECT (${LOCAL_TODAY} - ($2::int - 1))::date AS ws
         ),
         answers AS (
-          SELECT ua.question_id, ua.answered_at, ${localDate('ua.answered_at')} AS local_day,
+          SELECT ua.id, ua.question_id, ua.answered_at, ${localDate('ua.answered_at')} AS local_day,
                  ua.is_correct, ua.confidence,
                  t.id AS topic_id, t.name AS topic_name
           FROM user_answers ua
@@ -256,37 +253,35 @@ module.exports = (pool) => {
       `;
 
       const [confidenceRes, accuracyRes, windowRes] = await Promise.all([
-        // Cumulative confidence, on a per-QUESTION basis. Confidence is an optional second
-        // click, so this still counts only the rows that have one — but user_answers is
-        // attempt-level, so the old flat SUM(confidence) added every re-answer again and
-        // let the cumulative curve climb past the question_count*3 cap (#59). Instead of a
-        // daily sum of raw confidence, each day contributes the INCREASE in each question's
-        // running-max confidence: the series still accumulates to the same MAX-per-question
-        // total as /profile/stats' confidence_total, and it stays monotonic — a lapse
-        // (confidence dropping on a re-answer) adds 0, never a negative dip that would read
-        // as a regression. per_q_increment must be its own CTE because a window function
-        // cannot be nested inside the SUM() aggregate of all_daily.
+        // Confidence over time, on a per-QUESTION basis. Each day contributes the CHANGE in
+        // each question's latest confidence (functions/latestConfidence.js) since the last
+        // day that set it, so the running total on any day is the sum of where each question
+        // stood at the end of that day, and it ends on /profile/stats' confidence_total.
+        // The change is negative on a day a question was answered wrong or rated lower, so
+        // the line can fall; that is intended (#91). A question-day that changed nothing
+        // gives no row. per_q_change must be its own CTE because a window function cannot be
+        // nested inside the SUM() aggregate of all_daily.
         pool.query(`
           WITH ${answersCte},
           per_q_daily AS (
             SELECT question_id, topic_id, topic_name,
-                   local_day         AS day,
-                   MAX(confidence)   AS day_max
+                   local_day AS day,
+                   ${latestConfidence('answers')} AS day_confidence
             FROM answers
-            WHERE confidence IS NOT NULL
             GROUP BY question_id, topic_id, topic_name, local_day
           ),
-          per_q_increment AS (
+          per_q_change AS (
             SELECT topic_id, topic_name, day,
-                   GREATEST(0, day_max - COALESCE(
-                     MAX(day_max) OVER (PARTITION BY topic_id, question_id ORDER BY day
-                       ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) AS inc
+                   day_confidence - LAG(day_confidence, 1, 0)
+                     OVER (PARTITION BY topic_id, question_id ORDER BY day) AS change
             FROM per_q_daily
+            WHERE day_confidence IS NOT NULL
           ),
           all_daily AS (
             SELECT topic_id, topic_name, day::text AS day,
-                   SUM(inc) AS daily_confidence
-            FROM per_q_increment
+                   SUM(change) AS daily_confidence
+            FROM per_q_change
+            WHERE change <> 0
             GROUP BY topic_id, topic_name, day
           ),
           seed AS (

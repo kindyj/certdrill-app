@@ -12,7 +12,8 @@ jest.mock('@azure/msal-react', () => ({
   useMsal: () => ({ instance: { logoutRedirect: () => {} }, accounts: [{ name: 'Pat Example', username: 'pat@example.com' }] }),
 }));
 jest.mock('react-router', () => ({ useNavigate: () => () => {} }));
-jest.mock('./ProgressHistoryChart', () => () => null);
+let mockCharted;
+jest.mock('./ProgressHistoryChart', () => ({ topics }) => { mockCharted = topics; return null; });
 
 let unexpected;
 
@@ -81,6 +82,22 @@ afterEach(() => {
   timezoneOffset.mockRestore();
   view.unmount();
   expect(unexpected).toEqual([]);
+});
+
+test('the confidence chart follows a total that falls, and carries the lower total forward', async () => {
+  serve({
+    'GET /api/profile/confidence-history': [() => reply(200, {
+      window: { start: '2026-12-01', end: '2026-12-05' },
+      topics: [{
+        topic_id: 3,
+        topic_name: 'Networking',
+        data: [{ day: '2026-12-02', running_total: 5 }, { day: '2026-12-04', running_total: 2 }],
+        accuracy: [{ day: '2026-12-02', answered: 2, correct: 2 }],
+      }],
+    })],
+  });
+  view = await render(<ProfilePage />);
+  expect(mockCharted[0].series.map((d) => d.confidence)).toEqual([0, 5, 5, 2, 2]);
 });
 
 const SUBSCRIPTION_JSON = { endpoint: 'https://push.example.com/sub/1', keys: { p256dh: 'key', auth: 'secret' } };
