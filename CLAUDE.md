@@ -148,6 +148,10 @@ Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimi
 - **A limiter is proven only by a test that receives a 429** (`aiLimiters.test.js`, `feedbackLimiter.test.js`). "The server booted" proves nothing.
 - **Test the wiring too:** lift the literal mount line out of `server.js` at run time and run it against `app.listen(0)`, so removing the limiter from `server.js` fails the test. Run the negative half and confirm it fails.
 - **The two admin limiters are plain `rateLimit()` and keep every admitted hit,** because their paid call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
+- **`checkQuota` counts and records a use in one transaction on its own client,** holding a per-user advisory lock (`pg_advisory_xact_lock(4129, users.id)`) from before the count to the commit. The lock is its own statement before the count, because a statement's snapshot is taken when it starts. Run nothing slow and take no second connection while it is held. An admin has no limit, so an admin's use is a plain insert.
+- **A lock wait ends after `lock_timeout` (2 s) and is answered 503 with `code: 'quota_busy'`,** with nothing recorded. A waiting request holds one of the app pool's connections, so keep this below the pool's `connectionTimeoutMillis`.
+- **Each kind of advisory lock has its own first key:** 4127 the scheduled cap, 4128 the Stripe webhook, 4129 the daily quota. A new one takes an unused number and is added here.
+- **Tests for the quota transaction:** `middleware/checkQuota.db.test.js` on PostgreSQL, and `checkQuota.test.js` on a fake pool that models the lock. A fake pool behind `checkQuota` in any other test needs a `connect`: use `quotaConnect` from `middleware/quotaClient.testutil.js`.
 - **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
 
 ### Subscriptions: Stripe's webhook and `isSubscribed`
