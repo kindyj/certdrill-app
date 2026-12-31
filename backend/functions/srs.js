@@ -10,8 +10,8 @@
 // lay down an initial schedule that the confidence POST later refines.
 //
 // This module drives ORDERING only. It never touches user_answers.confidence, so
-// the confidence DISPLAY (bars, pace badge, profile) stays on MAX(confidence),
-// the convention settled in #59 / #80 / #83.
+// the confidence DISPLAY (bars, pace badge, profile) is worked out from those rows
+// alone, by functions/latestConfidence.js (#91).
 
 const SRS_CAP_DAYS = 180; // a mature question recedes at most ~6 months, never forever
 const UNRATED_CORRECT_DAYS = 3; // a correct-but-unrated answer is treated as Medium
