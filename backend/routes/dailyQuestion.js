@@ -117,7 +117,8 @@ function setupDailyQuestion(app, pool) {
             ranking = { date, promise };
             const finished = () => { if (ranking?.promise === promise) ranking = null; };
             promise.then((row) => {
-                if (row) pick = { date, id: row.id };
+                // A ranking can finish after a later date's; that pick stays.
+                if (row && !(pick && pick.date > date)) pick = { date, id: row.id };
                 finished();
             }, finished);
         }
@@ -128,8 +129,11 @@ function setupDailyQuestion(app, pool) {
         try {
             const date = utcDate(new Date());
             let row = null;
-            if (pick?.date === date) {
-                const { rows } = await pool.query(REREAD_SQL, [pick.id]);
+            let missed = null;
+            // After a miss, another request may have ranked again: read its pick.
+            while (!row && pick?.date === date && pick.id !== missed) {
+                missed = pick.id;
+                const { rows } = await pool.query(REREAD_SQL, [missed]);
                 row = rows[0] ?? null;
             }
             // A new date, or the pick or its topic has been withdrawn.
