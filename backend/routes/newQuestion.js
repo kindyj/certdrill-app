@@ -2,6 +2,9 @@
 
 const generateQuestion = require('../functions/generateQuestion');
 const { isGenerationPaused, PAUSED_MESSAGE } = require('../functions/generationPause');
+const { isPaywallEnabled } = require('../functions/paywallSwitch');
+const { refusalWhenUsedUp } = require('../functions/freeQuestionLimit');
+const resolveUser = require('../middleware/resolveUser');
 const { markPaidCallStarted } = require('../middleware/paidCall');
 
 /**
@@ -23,6 +26,15 @@ function newQuestion(app, pool) {
         // the AI limiter gives the hit back (middleware/paidCall.js).
         if (isGenerationPaused()) {
             return res.status(503).json({ error: PAUSED_MESSAGE, code: 'generation_paused' });
+        }
+
+        // The free daily question limit (../functions/freeQuestionLimit.js): a user with
+        // nothing left today gets the study routes' 402. Also answered before
+        // markPaidCallStarted, so it costs nothing. A failed lookup is a 500 from the
+        // error handler, free for the same reason.
+        if (isPaywallEnabled()) {
+            const refusal = await refusalWhenUsedUp(pool, await resolveUser(req, pool));
+            if (refusal) return res.status(402).json(refusal);
         }
 
         try {

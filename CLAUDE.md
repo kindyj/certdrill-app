@@ -150,7 +150,7 @@ Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimi
 - **The two admin limiters and the two Stripe ones are plain `rateLimit()` and keep every admitted hit,** because their outside call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
 - **`checkQuota` counts and records a use in one transaction on its own client,** holding a per-user advisory lock (`pg_advisory_xact_lock(4129, users.id)`) from before the count to the commit. The lock is its own statement before the count, because a statement's snapshot is taken when it starts. Run nothing slow and take no second connection while it is held. An admin has no limit, so an admin's use is a plain insert.
 - **A lock wait ends after `lock_timeout` (2 s) and is answered 503 with `code: 'quota_busy'`,** with nothing recorded. A waiting request holds one of the app pool's connections, so keep this below the pool's `connectionTimeoutMillis`.
-- **Each kind of advisory lock has its own first key:** 4127 the scheduled cap, 4128 the Stripe webhook, 4129 the daily quota. A new one takes an unused number and is added here.
+- **Each kind of advisory lock has its own first key:** 4127 the scheduled cap, 4128 the Stripe webhook, 4129 the daily quota, 4131 the free question limit. A new one takes an unused number and is added here.
 - **Tests for the quota transaction:** `middleware/checkQuota.db.test.js` on PostgreSQL, and `checkQuota.test.js` on a fake pool that models the lock. A fake pool behind `checkQuota` in any other test needs a `connect`: use `quotaConnect` from `middleware/quotaClient.testutil.js`.
 - **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route. `checkoutLimiter` and `portalLimiter` are inline on their routes too.
 
@@ -186,6 +186,20 @@ Stripe tells the app about subscriptions through `POST /api/stripe/webhook` (`ro
 - **Offer Generate to a limited user only while `isAllowanceSpent(paywall)` is false:** the call is paid, and the question it makes could not be sent.
 - **Never treat arriving at `/subscription/success` as payment.** Only `plan: 'subscribed'` from `/api/me` confirms it.
 - **Open a Stripe page only through `useStripeRedirect`,** which navigates on a 200 with an https `url` and otherwise returns a message. There is no Stripe SDK in the frontend.
+
+### The free daily question limit: `PAYWALL_ENABLED`
+
+While it is on, a free user is served 5 different questions per UTC day (`functions/freeQuestionLimit.js`). Off by default, and read at call time; only `true`/`1`/`yes`/`on` switches it on (`functions/paywallSwitch.js`). While it is off nothing is limited, counted or written. `GET /health` reports `paywall: on|off`, `GET /api/me` carries `paywall`, and a `[startup]` log line states it.
+
+- **A route that sends a signed-in user a question with its answer goes through `topicQuestions` or `randomQuestions` in `routes/questions.js`,** or claims with `claimServes` itself and sends only the ids in `servedIds`. The public daily question is not counted.
+- **Every question in a list counts when the list is sent,** because each carries its answer. Opening a topic with five or more questions therefore uses the whole day's limit.
+- **A question already served that UTC day is served again without counting again,** so a reload returns the same questions. A request for a limited user gets those plus as many new ones, in study order, as the day has room for.
+- **402 `{ error: 'daily_limit_reached', limit, served, resetsAt }` is answered only when the limit is reached and nothing the route could send was served today;** otherwise 200 with the trimmed list. The user's Generate route answers the same 402 before its paid call when nothing is left today.
+- **`claimServes` counts and inserts in one transaction under a per-user advisory lock** (first key 4131). The lock is its own statement, before the count. A lock wait ends after 2 s and the route answers 500.
+- **No limit for `admin` and `beta_tester` (`user_roles`) and for `isSubscribed`.** If that lookup fails, the route answers 500: neither a 402 to someone who may be paying nor an unlimited list.
+- **`daily_question_serves` has one row per user, UTC date and question.** `question_id` has no foreign key on purpose: deleting a question leaves the day's count alone.
+- **`paywall` in `GET /api/me` is for display,** and is `null` when only its lookup fails, like `plan`.
+- **Tests:** `routes/freeQuestionLimit.db.test.js`. Its `setDatabaseClock` puts a `now()` of its own ahead of the built-in on the `search_path`, which is how a test sets the database clock for SQL that calls `NOW()`.
 
 ### Feedback is also the admin alert queue
 
