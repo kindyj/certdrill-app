@@ -9,7 +9,7 @@ function PrivacyPage() {
                 <div className="privacy-eyebrow">Legal</div>
                 <h1 className="privacy-title">Privacy Policy</h1>
                 <p className="privacy-meta">
-                    <strong>CertDrill</strong> · Effective date: December 20, 2026 · Last updated: December 20, 2026
+                    <strong>CertDrill</strong> · Effective date: December 20, 2026 · Last updated: December 31, 2026
                 </p>
 
                 <section className="privacy-section">
@@ -92,9 +92,14 @@ function PrivacyPage() {
                                     <td>Pages viewed, errors, request timings, browser and device details, a random visitor identifier, and possibly your IP address</td>
                                 </tr>
                                 <tr>
+                                    <td><strong>Anthropic</strong></td>
+                                    <td>Question generation, lab guides, topic creation and checks of questions and topics</td>
+                                    <td>Topic names, question text, answers and explanations, and the topic name you type when you create a topic. We do not send your name, email address or account identifier</td>
+                                </tr>
+                                <tr>
                                     <td><strong>OpenAI</strong></td>
-                                    <td>Question generation, answer grading, lab guides, topic creation and comment moderation</td>
-                                    <td>For question generation and lab guides: topic names, existing question text and answers. For topic creation: the topic name you type. For the nightly checks of questions and topics: question text, answers and topic names, with nothing about you. For free-text answers: the answer you type, together with the correct answer, to compare their meaning. For comment moderation: the text of each comment you submit. We do not send your name, email address or account identifier. Answers to multiple-choice questions are not sent</td>
+                                    <td>Answer grading, duplicate checks and comment moderation</td>
+                                    <td>For free-text answers: the answer you type, together with the correct answer, to compare their meaning. For duplicate checks: question text, answers and topic names, including the topic name you type when you create a topic. For comment moderation: the text of each comment you submit. We do not send your name, email address or account identifier. Answers to multiple-choice questions are not sent</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Google / YouTube</strong></td>
@@ -110,7 +115,7 @@ function PrivacyPage() {
                         </table>
                     </div>
 
-                    <p>Each provider has their own privacy policy. OpenAI's policy is at <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener noreferrer">openai.com/policies/privacy-policy</a>. Microsoft's is at <a href="https://privacy.microsoft.com" target="_blank" rel="noopener noreferrer">privacy.microsoft.com</a>. Google's is at <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">policies.google.com/privacy</a>.</p>
+                    <p>Each provider has their own privacy policy. Anthropic's policy is at <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener noreferrer">anthropic.com/legal/privacy</a>. OpenAI's policy is at <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener noreferrer">openai.com/policies/privacy-policy</a>. Microsoft's is at <a href="https://privacy.microsoft.com" target="_blank" rel="noopener noreferrer">privacy.microsoft.com</a>. Google's is at <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">policies.google.com/privacy</a>.</p>
                 </section>
 
                 <section className="privacy-section">

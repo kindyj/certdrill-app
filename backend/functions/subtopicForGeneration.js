@@ -5,7 +5,7 @@
 // question from it, so generating there would never bring the topic nearer its
 // target.
 const NEXT_SUBTOPIC_SQL = `
-    SELECT s.id, s.name, s.description
+    SELECT s.id, s.name, s.description, (ts.max_questions - COUNT(q.id))::int AS room
     FROM topic_subtopics ts
     JOIN subtopics s ON s.id = ts.subtopic_id
     LEFT JOIN questions q ON q.subtopic_id = s.id AND q.deleted_at IS NULL
@@ -18,9 +18,10 @@ const NEXT_SUBTOPIC_SQL = `
 /**
  * @param {object} pool - pg Pool
  * @param {number|string} topicId
- * @returns {Promise<{id: number, name: string, description: string}|null>} the linked
+ * @returns {Promise<{id: number, name: string, description: string, room: number|null}|null>} the linked
  *   subtopic with the fewest live questions, or null when the topic has no linked
- *   subtopic with room: its question is then generated for the topic alone
+ *   subtopic with room: its question is then generated for the topic alone. `room` is how
+ *   many more questions the link serves, null for no limit
  */
 async function pickSubtopicForGeneration(pool, topicId) {
     const { rows } = await pool.query(NEXT_SUBTOPIC_SQL, [topicId]);

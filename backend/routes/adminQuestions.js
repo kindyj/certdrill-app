@@ -1,9 +1,10 @@
-const OpenAI = require('openai');
-const fs = require('fs');
-const path = require('path');
 const express = require('express');
 const adminOnly = require('../middleware/adminOnly');
+const { reviewQuestion } = require('../functions/reviewQuestion');
 const { TOPIC_DEFICIT_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL, TOPIC_LIVE_QUESTION_COUNT_SQL } = require('../functions/topicTarget');
+
+// The page stops waiting after 160 seconds.
+const CHECK_DEADLINE_MS = 150 * 1000;
 
 module.exports = (pool) => {
     const router = express.Router();
@@ -21,30 +22,11 @@ module.exports = (pool) => {
             if (!rows.length) return res.status(404).json({ error: 'Question not found' });
             const q = rows[0];
 
-            // 2. Load + fill prompt (reuse QuestionValidityCheck.txt)
-            const raw = await fs.promises.readFile(
-                path.join(__dirname, '../prompts/QuestionValidityCheck.txt'), 'utf8'
-            );
-            const prompt = raw
-                .replace('{{topic_name}}', q.topic_name || '')
-                .replace('{{Question_text}}', q.question_text)
-                .replace('{{Answer_text}}', q.correct_answer);
+            // 2. Ask the model, exactly as the nightly job does
+            const { result, passed } = await reviewQuestion(q, { caller: 'adminCheck', deadlineMs: CHECK_DEADLINE_MS });
 
-            // 3. Call OpenAI (web_search + reasoning, same config as cron)
-            const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-            const response = await openai.responses.create({
-                model: 'gpt-5-mini',
-                input: [{ role: 'user', content: [{ type: 'input_text', text: prompt }] }],
-                reasoning: { effort: 'medium', summary: 'auto' },
-                tools: [{ type: 'web_search', user_location: { type: 'approximate', country: 'US' }, search_context_size: 'medium' }],
-            }, { timeout: 150000 });
-
-            const outputItem = response.output?.find(i => i.role === 'assistant');
-            const text = outputItem?.content?.find(c => c.type === 'output_text')?.text?.trim();
-            const result = JSON.parse(text);
-
-            // 4a. Pass
-            if (parseFloat(result.Answer_validity) > 89) {
+            // 3a. Pass
+            if (passed) {
                 await pool.query(
                     'UPDATE questions SET last_validated = NOW(), last_validity_note = $2 WHERE id = $1',
                     [q.id, result.Explanation || null]
@@ -52,7 +34,7 @@ module.exports = (pool) => {
                 return res.json({ ...result, deleted: false });
             }
 
-            // 4b. Fail — soft-delete (hide the question), never destroy it and
+            // 3b. Fail — soft-delete (hide the question), never destroy it and
             // never touch user_answers, mirroring functions/validityCheck.js.
             // Snapshot the original text + answer so the call is recoverable
             // (issue #61). `deleted: true` is kept for the frontend — the

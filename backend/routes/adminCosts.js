@@ -1,4 +1,5 @@
 const express = require('express');
+const { STORED_ENDPOINT } = require('../functions/aiJobHealth');
 
 const DEFAULT_DAYS = 30;
 const MAX_DAYS = 365;
@@ -27,9 +28,10 @@ module.exports = (pool) => {
                 COUNT(*)::int AS requests
          FROM ai_usage
          WHERE created_at >= NOW() - ($1 * INTERVAL '1 day')
+           AND endpoint <> $2 -- records a stored question, not a call
          GROUP BY endpoint, day
          ORDER BY day DESC, endpoint`,
-        [days]
+        [days, STORED_ENDPOINT]
       );
       res.json({ rows: result.rows });
     } catch (err) {

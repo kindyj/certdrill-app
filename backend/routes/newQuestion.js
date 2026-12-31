@@ -39,7 +39,7 @@ function newQuestion(app, pool) {
 
         try {
             markPaidCallStarted(res);
-            const q = await generateQuestion(pool, req.params.topicId);
+            const [q] = await generateQuestion(pool, req.params.topicId);
             return res.json({ newQuestion: q.question_text });
         } catch (err) {
             if (err.message === 'too_similar')

@@ -22,7 +22,7 @@ require.cache[generatePath] = {
         const { rows } = await pool.query(
             "INSERT INTO questions (id, question_text, options, correct_answer, topic_id) VALUES ($1, 'generated', '[]', 'x', $2) RETURNING *",
             [NEW_QUESTION, topicId]);
-        return rows[0];
+        return rows;
     },
 };
 

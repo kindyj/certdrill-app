@@ -1,12 +1,6 @@
 // questionPrompt.js — fills the question-generation prompt template.
 
-// Fills every {{name}} in `template` that `values` has, in one pass: text that is
-// put in is never searched again, so a "{{...}}" or a "$&" inside a stored
-// question or a subtopic's name stays as written.
-const fill = (template, values) => template.replace(
-    /\{\{(\w+)\}\}/g,
-    (placeholder, name) => (Object.hasOwn(values, name) ? values[name] : placeholder)
-);
+const { fillTemplate } = require('./fillTemplate');
 
 // "Name" and "Description" each as one sentence, whatever punctuation they came with.
 const sentence = (text) => {
@@ -24,9 +18,10 @@ const sentence = (text) => {
  *   question is for
  * @param {string} [focusTemplate] - prompts/NewQuestionSubtopicFocus.txt, needed
  *   with `subtopic`
+ * @param {number} [count] - how many questions to ask for
  * @returns {string}
  */
-function buildQuestionPrompt(template, topicName, questionsToAvoid, subtopic = null, focusTemplate = '') {
+function buildQuestionPrompt(template, topicName, questionsToAvoid, subtopic = null, focusTemplate = '', count = 1) {
     const existingQuestionsText = questionsToAvoid.length === 0
         ? '(none yet)'
         : questionsToAvoid
@@ -36,14 +31,16 @@ function buildQuestionPrompt(template, topicName, questionsToAvoid, subtopic = n
     // Without a subtopic the placeholder leaves nothing behind, so the prompt reads
     // exactly as it did before subtopics existed.
     const subtopicFocus = subtopic
-        ? fill(focusTemplate.trimEnd(), {
+        ? fillTemplate(focusTemplate.trimEnd(), {
             topicName,
             subtopicName: sentence(subtopic.name),
             subtopicDescription: subtopic.description && sentence(subtopic.description) ? ` ${sentence(subtopic.description)}` : '',
         })
         : '';
 
-    return fill(template, { topicName, existingQuestionsText, subtopicFocus });
+    const questionCount = count === 1 ? 'one new multiple-choice question' : `${count} new multiple-choice questions`;
+
+    return fillTemplate(template, { topicName, existingQuestionsText, subtopicFocus, questionCount });
 }
 
 module.exports = { buildQuestionPrompt };

@@ -55,8 +55,12 @@ A pull request merges when four required checks are green: **`secret-scan`, `bac
 
 ### AI
 
-- **Question generation:** `functions/generateQuestion.js`, which holds the only `INSERT INTO questions` in the backend.
-- **Duplicate questions:** `functions/duplicateCheck.js`. A candidate repeats an existing question in its topic when the two question embeddings are at or above 0.80 cosine **and** the two correct answers' embeddings are at or above 0.65; wording alone cannot tell a repeat from a contrasting question. `generateQuestion` shows the model the topic's questions with their answers (`functions/questionPrompt.js`). A scheduled job's repeat is replaced once, with the rejected candidate added to that list, before `too_similar` is thrown; a user's request gets one attempt, because a second model call outlasts the time the Study page waits. Each attempt is a paid model call inside one `generateQuestion` call, so one usage row. Every candidate that came close in wording logs one `duplicate_check` JSON line with both similarities, rejected or not: read those before changing either threshold.
+- **Every Claude call goes through `askClaude` (`functions/claude.js`):** a prompt and a JSON schema in, the parsed object out, with one deadline over retries and continuations, and one `ai_usage` JSON log line (tokens, searches, seconds). It throws `ClaudeCallError` for a timeout, a refusal, a truncated or an unusable answer, so a caller never writes on a missing verdict. OpenAI does the embeddings and comment moderation only.
+- **The model is a setting per caller:** `CLAUDE_MODEL_*`, defaults in `functions/claudeModels.js`. Before changing a default or `QuestionValidityCheck.txt`, run the review over about 30 stored questions and the same questions with a wrong option as the answer: the review withdraws questions, so a stricter model or wording quietly empties the bank.
+- **The web search tool keeps `allowed_callers: ['direct']`.** Through code execution (the tool's default) Haiku lost the results, repeated the search until `max_uses`, and answered from memory.
+- **Tests replace the SDK with `functions/claudeSdk.testutil.js`,** installed before the caller is required, so no test makes a paid call.
+- **Question generation:** `functions/generateQuestion.js`, which holds the only `INSERT INTO questions` in the backend. It returns an array. A scheduled call asks for `SCHEDULED_QUESTIONS_PER_CALL` questions (default 3), never more than the topic is short of; a user's request asks for one. Each is checked on its own against the bank and against the ones accepted before it in the same call, and the rest are stored when one is refused.
+- **Duplicate questions:** `functions/duplicateCheck.js`. A candidate repeats an existing question in its topic when the two question embeddings are at or above 0.80 cosine **and** the two correct answers' embeddings are at or above 0.65; wording alone cannot tell a repeat from a contrasting question. `generateQuestion` shows the model the topic's questions with their answers (`functions/questionPrompt.js`). When every question of a scheduled call is refused, it asks once more, with the rejected candidates added to that list, before `too_similar` is thrown; a user's request gets one attempt, because a second model call outlasts the time the Study page waits. Each attempt is a paid model call inside one `generateQuestion` call, so one usage row. Every candidate that came close in wording logs one `duplicate_check` JSON line with both similarities, rejected or not: read those before changing either threshold.
 - **Grading:** free-text answers are compared with the stored answer by embedding similarity (`functions/similarity.js`, `functions/getEmbeddingsFromOpenAI.js`); the same embeddings stop duplicate questions.
 - **Lab guides:** `routes/newLabGuide.js`. **YouTube links:** `functions/callYoutube.js`.
 - **Every YouTube Data API request goes through `functions/youtubeClient.js`,** an axios instance with a 15-second timeout; plain `axios` has none and waits forever for an upstream that never answers. A new call uses the client too, and `functions/youtubeClient.test.js` shows how to test one against a server that never answers.
@@ -69,12 +73,12 @@ All are registered with `{ timezone: 'UTC' }`.
 
 | Schedule (UTC) | Job | What it does |
 | --- | --- | --- |
-| `0 0 * * *` | `generateTodayQuestion` | one question for a random topic (the homepage's daily question does not depend on it) |
+| `0 0 * * *` | `generateTodayQuestion` | questions for a random topic (the homepage's daily question does not depend on it) |
 | `0 0-21/3` + `30 1-22/3` | `generateDeficitQuestion` | largest deficit first |
 | `10 0-21/3` + `40 1-22/3` | `generateNearCompleteQuestion` | smallest deficit first |
 | `20 0-21/3` + `50 1-22/3` | `generateLowestCountQuestion` | fewest questions first |
 | `0 2 * * *` | `checkVideoRatings` | alerts on low-rated videos |
-| `0 3 * * *` | `validityCheck` | soft-deletes questions scoring ≤89 (sets `deleted_at`) |
+| `0 3 * * *` | `runNightlyValidityChecks` | checks a ninetieth of the bank and soft-deletes questions scoring ≤89 (sets `deleted_at`); a check with no verdict leaves the question alone, and three of those in a row end the run |
 | `0 4 * * *` | `validateTopic` | topic URLs and currency |
 | `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
 
@@ -91,9 +95,17 @@ Public, before auth, read by the homepage teaser. Each UTC day it serves one liv
 - **A question added during the day does not displace the pick.** After a restart it does if it ranks first for the date, 1 chance in N+1 per added question for a bank of N. No column reliably records when a question was created, so the ranking cannot leave out the day's additions. Two processes that rank at different times can differ for the same reason.
 - **The date comes from the app's clock** (`toISOString`), so tests set it with node:test's Date mock: `routes/dailyQuestion.db.test.js`.
 
+### Whether the scheduled AI jobs still work: `GET /health/ai`
+
+Public. 503 when no scheduled call has stored a question, or no question has been reviewed, for 60 hours (`functions/aiJobHealth.js`), or when that cannot be read. `.github/workflows/ai-jobs.yml` asks once a day and fails on it, and GitHub emails that failure. `/health` carries the same states and stays 200.
+
+- **It is read from what the jobs leave in the database,** never from memory or from the fact that a job ran: every call can fail while the crons fire on time.
+- **A scheduled call that stored something adds one `ai_usage` row with endpoint `question_stored`,** because `questions` has no creation time. It is not a call: leave it out of any count of calls, and out of `SCHEDULED_SOURCES`.
+- **A pause, or a cap of 0, is not a stop.**
+
 ### Pausing question generation: `QUESTION_GENERATION_PAUSED`
 
-One environment variable stops every path that creates a question. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused|running`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
+One environment variable stops every path that creates a question. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
 
 - **The choke point in `generateQuestion.js` sits above the function's `try`.** Its `finally` records AI usage, so a guard inside the `try` would log spend for a paused tick.
 - **Each generation cron checks the pause above its `isRunning` latch.** Below it, a paused tick leaves the latch set and later runs never start.
@@ -108,7 +120,7 @@ How many generation calls the four scheduled jobs may make per UTC day, all toge
 
 - **Unset or empty means no cap. A whole number is the cap; `0` stops the scheduled jobs. Any other set value is treated as `0` with a warning,** never as no cap. An absent variable is handled before any `String()` call (`scheduledGenerationCap.test.js` holds the line).
 - **It covers the scheduled jobs only.** A user's Generate request passes no scheduled `source`, so the cap never sees it; its limiter and `checkQuota` bound it.
-- **The count is today's `ai_usage` rows whose endpoint is a scheduled `source`** (`SCHEDULED_SOURCES`). Each scheduled call writes exactly one, so a call that creates nothing still uses its slot, and a question soft-deleted later still counts. The `questions` table records no creation time or origin, which is why the count reads `ai_usage`. A new scheduled job must be added to `SCHEDULED_SOURCES`.
+- **The count is today's `ai_usage` rows whose endpoint is a scheduled `source`** (`SCHEDULED_SOURCES`). Each scheduled call writes exactly one, whatever number of questions it stores, so the cap counts calls and a call that creates nothing still uses its slot, and a question soft-deleted later still counts. The `questions` table records no creation time or origin, which is why the count reads `ai_usage`. A new scheduled job must be added to `SCHEDULED_SOURCES`.
 - **The day is midnight UTC by the database clock,** the same clock as `ai_usage.created_at`.
 - **Each job checks the cap after the pause and above its `isRunning` latch,** for the same reason as the pause guard.
 - **`generateQuestion` claims the slot above its `try`.** In one transaction holding an advisory lock, it counts and inserts the call's `ai_usage` row, and the `finally` then only fills in the duration. The lock is what stops two jobs that fire together (the daily job and the deficit job both run at 00:00) from both taking the last slot; the job's own check is only an early exit. A refused call throws `ScheduledCapReachedError`, which each job logs as a skip. The transaction sets `lock_timeout = '10s'`; a lock wait that times out is rolled back and thrown as `ScheduledSlotBusyError` (a kind of `ScheduledCapReachedError`), which each job skips with a `console.warn` through `logScheduledSkip`.
@@ -116,7 +128,7 @@ How many generation calls the four scheduled jobs may make per UTC day, all toge
 
 ### Soft-deleted questions
 
-`validityCheck` (and the admin check-validity route, which has its own copy of the logic) sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. It never touches `user_answers`.
+`validityCheck` and the admin check-validity route both ask `functions/reviewQuestion.js`. On a failing score each sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. Neither touches `user_answers`.
 
 - **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the admin lists, and `validityCheck`'s own candidate query.
 - **`routes/profile.js` and the admin activity feed deliberately do not filter,** so a user's history and streak are unchanged when a question is withdrawn. Do not add the filter there.

@@ -5,6 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { installFakeClaude, response } = require('../functions/claudeSdk.testutil');
 
 // The real paid routes, mounted behind the literal limiter + checkQuota lines from
 // server.js, with every paid external call stubbed. Pins which answers spend a rate-limit
@@ -15,7 +16,6 @@ const express = require('express');
 // modules at require time. The paid-call counters below are what make that observable
 // (a route using the real module would make no stubbed call, and the counts would be 0).
 
-delete process.env.OPENAI_API_KEY;
 delete process.env.QUESTION_GENERATION_PAUSED;
 
 const paid = { responses: 0, embeddings: 0, questions: 0 };
@@ -24,28 +24,21 @@ const paid = { responses: 0, embeddings: 0, questions: 0 };
 const model = { reply: null, reject: null };
 let embed = async () => [1, 0, 0];
 
-class FakeOpenAI {
-  constructor() {
-    this.responses = {
-      create: async () => {
-        paid.responses++;
-        if (model.reject) throw model.reject;
-        const content = model.reply === null ? [] : [{ type: 'output_text', text: JSON.stringify(model.reply) }];
-        return { model: 'stub', usage: { input_tokens: 1, output_tokens: 1 }, output: [{ role: 'assistant', content }] };
-      },
-    };
-  }
-}
+const claude = installFakeClaude();
+claude.reply = async () => {
+  paid.responses++;
+  if (model.reject) throw model.reject;
+  return model.reply === null ? response(null, { content: [] }) : response(model.reply);
+};
 
 const stub = (request, exports) => {
   const p = require.resolve(request);
   require.cache[p] = { id: p, filename: p, loaded: true, exports };
 };
-stub('openai', Object.assign(FakeOpenAI, { default: FakeOpenAI, OpenAI: FakeOpenAI }));
 stub('../functions/getEmbeddingsFromOpenAI', (text) => embed(text));
 stub('../functions/generateQuestion', async () => {
   paid.questions++;
-  return { question_text: `question ${paid.questions}` };
+  return [{ question_text: `question ${paid.questions}` }];
 });
 
 // MUST come after the stubs.
@@ -223,7 +216,7 @@ test('topic generation charges a request whose model call rejects', async () => 
     for (let i = 0; i < 3; i++) {
       last = await post('/api/topics/chatgpt', 'topic-model-rejects', { topicName: 'Rejected Topic', groupId: 2, groupName: 'AWS' });
       assert.equal(last.status, 500);
-      assert.deepEqual(last.body, { error: 'OpenAI API error' });
+      assert.deepEqual(last.body, { error: 'AI service error' });
     }
     assert.equal(paid.responses - before, 3, 'the model was called for every request');
     assert.equal(rows('topic-model-rejects', 'topic_generation'), 3, 'one quota row per request');

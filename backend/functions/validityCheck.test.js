@@ -4,14 +4,14 @@ const assert = require('node:assert/strict');
 // Regression tests for issue #61.
 //
 // The nightly validity cron used to HARD-delete a question AND every
-// user_answers row attached to it whenever gpt-5-mini scored it <= 89 —
+// user_answers row attached to it whenever the model scored it <= 89 —
 // destroying user history (streaks, accuracy, confidence) with no undo, and
 // throwing away the original question text. Josh's chosen policy (option D):
 // keep the same >89 cutoff but make it NON-destructive — soft-delete (set
 // deleted_at) instead of DELETE, and never touch user_answers.
 //
 // These tests drive the REAL shipped validityCheck() against a recording fake
-// pool and a stubbed OpenAI response, and assert the properties that matter:
+// pool and a stubbed model answer, and assert the properties that matter:
 //   1. score > 89  -> pass: stamp last_validated, no delete, no soft-delete.
 //   2. score <= 89 -> soft-delete: UPDATE questions SET deleted_at, and
 //      CRUCIALLY no `DELETE FROM questions` and no `DELETE FROM user_answers`
@@ -19,32 +19,14 @@ const assert = require('node:assert/strict');
 //   3. the feedback snapshot preserves the ORIGINAL question_text +
 //      correct_answer, so a wrong AI call is recoverable.
 
-// ── Stub the 'openai' module BEFORE requiring validityCheck ──────────────────
-// validityCheck does `const OpenAI = require('openai')` at load and
-// `new OpenAI(...)` internally, so we replace it in the require cache. The
-// canned model output is read from a mutable outer variable so each test can
-// set a different score without re-requiring the module.
+// The model is replaced before validityCheck is required, and its answer is read from
+// a variable, so each test can set a different score.
+const { installFakeClaude, response } = require('./claudeSdk.testutil');
 let cannedModelJson = {};
-const openaiPath = require.resolve('openai');
-class FakeOpenAI {
-    constructor() {
-        this.responses = {
-            create: async () => ({
-                model: 'gpt-5-mini-stub',
-                usage: { input_tokens: 1, output_tokens: 1 },
-                output: [{
-                    role: 'assistant',
-                    content: [{ type: 'output_text', text: JSON.stringify(cannedModelJson) }],
-                }],
-            }),
-        };
-    }
-}
-require.cache[openaiPath] = {
-    id: openaiPath, filename: openaiPath, loaded: true, exports: FakeOpenAI,
-};
-
-process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || 'sk-test-stub';
+const claude = installFakeClaude();
+claude.reply = async () => response({
+    Question_validity: 95, Explanation: '', Correct_answer: '443', docs_url: '', ...cannedModelJson,
+});
 const validityCheck = require('./validityCheck');
 
 const QUESTION_ROW = {
@@ -84,7 +66,7 @@ test('score > 89: passes — stamps last_validated, never deletes or hides', asy
     cannedModelJson = { Answer_validity: 95, Question_validity: 95, Correct_answer: '443', docs_url: '' };
     const pool = makeRecordingPool(QUESTION_ROW);
 
-    await validityCheck({}, pool);
+    await validityCheck(pool);
 
     // No destructive or soft-delete writes at all on a pass.
     assert.equal(deletes(pool).length, 0, 'a passing question must never be DELETEd');
@@ -112,7 +94,7 @@ for (const score of [89, 80, 40]) {
         };
         const pool = makeRecordingPool(QUESTION_ROW);
 
-        await validityCheck({}, pool);
+        await validityCheck(pool);
 
         // The heart of #61: NOTHING is destroyed.
         assert.equal(
@@ -144,7 +126,7 @@ test('the SELECT that picks a question to check excludes soft-deleted rows', asy
     cannedModelJson = { Answer_validity: 95 };
     const pool = makeRecordingPool(QUESTION_ROW);
 
-    await validityCheck({}, pool);
+    await validityCheck(pool);
 
     const select = pool.calls.find(c => /SELECT q\.question_text.*FROM questions q/i.test(c.sql));
     assert.ok(select, 'validityCheck must SELECT a candidate question');
@@ -152,4 +134,63 @@ test('the SELECT that picks a question to check excludes soft-deleted rows', asy
         /q\.deleted_at IS NULL/i.test(select.sql),
         'the candidate SELECT must exclude soft-deleted questions or it re-picks them forever'
     );
+});
+
+const silently = async (fn) => {
+    const { error } = console;
+    console.error = () => {};
+    try { return await fn(); } finally { console.error = error; }
+};
+const writes = (pool) => pool.calls.filter(c => /^(UPDATE|INSERT|DELETE)/i.test(c.sql));
+
+test('says which question it checked and how that ended', async () => {
+    cannedModelJson = { Answer_validity: 95 };
+    assert.deepEqual(await validityCheck(makeRecordingPool(QUESTION_ROW)), { questionId: 42, outcome: 'passed' });
+    cannedModelJson = { Answer_validity: 40 };
+    assert.deepEqual(await validityCheck(makeRecordingPool(QUESTION_ROW)), { questionId: 42, outcome: 'withdrawn' });
+    assert.equal(await validityCheck(makeRecordingPool(null)), null, 'nothing is due');
+});
+
+for (const score of [undefined, null, 'high', -1, 101]) {
+    test(`a score of ${score} is no verdict: the question is neither stamped nor withdrawn`, async () => {
+        cannedModelJson = { Answer_validity: score };
+        const pool = makeRecordingPool(QUESTION_ROW);
+        assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'failed' });
+        assert.deepEqual(writes(pool), []);
+    });
+}
+
+test('a question the model did not answer for is left as it was', async () => {
+    const answer = claude.reply;
+    claude.reply = async () => { throw Object.assign(new Error('gone'), { status: 404 }); };
+    try {
+        const pool = makeRecordingPool(QUESTION_ROW);
+        assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'failed' });
+        assert.deepEqual(writes(pool), []);
+    } finally {
+        claude.reply = answer;
+    }
+});
+
+test('the questions to skip are passed to the SELECT', async () => {
+    const pool = makeRecordingPool(null);
+    await validityCheck(pool, { skip: [7, 8] });
+    assert.deepEqual(pool.calls[0].params, [[7, 8]]);
+    assert.match(pool.calls[0].sql, /q\.id <> ALL\(\$1::int\[\]\)/);
+});
+
+test("the prompt carries the question as stored, replacement patterns included", async () => {
+    claude.requests.length = 0;
+    cannedModelJson = { Answer_validity: 95 };
+    await validityCheck(makeRecordingPool({ ...QUESTION_ROW, question_text: "What is $& or $'?" }));
+    const [prompt] = claude.prompts();
+    assert.ok(prompt.includes("Question: What is $& or $'?"));
+    assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test('a documentation link that is not http(s) is not stored', async () => {
+    cannedModelJson = { Answer_validity: 95, docs_url: 'javascript:alert(1)' };
+    const pool = makeRecordingPool(QUESTION_ROW);
+    await validityCheck(pool);
+    assert.ok(!pool.calls.some(c => /docs_url/.test(c.sql)));
 });

@@ -6,7 +6,7 @@ const express = require('express');
 // one of its two database reads fails (issue #189).
 //
 // The real route factory is driven over HTTP on an ephemeral port with a fake pool.
-// 'openai' and the embedding helper are replaced in require.cache BEFORE ./newTopic
+// The Claude SDK and the embedding helper are replaced in require.cache BEFORE ./newTopic
 // is required, because the route binds both at load time. The counters make "no
 // paid call was made" an assertion rather than an assumption.
 //
@@ -20,25 +20,9 @@ function stubModule(modulePath, exports) {
   };
 }
 
-let openaiCalls = 0;
-class FakeOpenAI {
-  constructor() {
-    this.responses = {
-      create: async () => {
-        openaiCalls += 1;
-        return {
-          model: 'stub',
-          usage: { input_tokens: 1, output_tokens: 1 },
-          output: [{
-            role: 'assistant',
-            content: [{ type: 'output_text', text: JSON.stringify({ officialName: 'Existing Topic' }) }],
-          }],
-        };
-      },
-    };
-  }
-}
-stubModule('openai', FakeOpenAI);
+const { installFakeClaude, response } = require('../functions/claudeSdk.testutil');
+const claude = installFakeClaude();
+claude.reply = async () => response({ officialName: 'Existing Topic' });
 
 let embedCalls = 0;
 stubModule('../functions/getEmbeddingsFromOpenAI', async () => {
@@ -50,7 +34,7 @@ stubModule('../functions/getEmbeddingsFromOpenAI', async () => {
 const newTopic = require('./newTopic');
 
 // Routes on SQL text. `failOn` names which of the two reads that run before the
-// OpenAI call should reject. The exact-match lookup returns a row only for
+// model call should reject. The exact-match lookup returns a row only for
 // 'Existing Topic', the name the stubbed model returns: the typed name runs the same
 // lookup before the reads and finds nothing, and a request that gets past the model
 // call ends in a 409, so nothing is ever inserted.
@@ -103,22 +87,22 @@ async function postTopic(pool, body) {
 
 const VALID = { topicName: 'Kubernetes', groupId: 5, groupName: 'Containers', domainName: 'Cloud' };
 
-const resetCounters = () => { openaiCalls = 0; embedCalls = 0; };
+const resetCounters = () => { claude.requests.length = 0; embedCalls = 0; };
 
-// --- database errors on the two reads before the OpenAI call ---
+// --- database errors on the two reads before the model call ---
 
-test('a database error on the group-topics read returns 500 without calling OpenAI', async () => {
+test('a database error on the group-topics read returns 500 without calling the model', async () => {
   resetCounters();
   const pool = fakePool({ failOn: 'groupTopics' });
   const res = await postTopic(pool, VALID);
 
   assert.equal(res.status, 500);
   assert.deepEqual(res.body, { error: 'Database query error' });
-  assert.equal(openaiCalls, 0, 'no OpenAI call after a failed read');
+  assert.equal(claude.requests.length, 0, 'no model call after a failed read');
   assert.equal(embedCalls, 0);
 });
 
-test('a database error on the domains/groups read returns 500 without calling OpenAI', async () => {
+test('a database error on the domains/groups read returns 500 without calling the model', async () => {
   resetCounters();
   const pool = fakePool({ failOn: 'domainsGroups' });
   const res = await postTopic(pool, VALID);
@@ -127,7 +111,7 @@ test('a database error on the domains/groups read returns 500 without calling Op
   assert.deepEqual(res.body, { error: 'Database query error' });
   const reads = pool.queries.filter((q) => !/WHERE t\.name = \$1/.test(q.text));
   assert.equal(reads.length, 2, 'the first read ran and the second one failed');
-  assert.equal(openaiCalls, 0, 'no OpenAI call after a failed read');
+  assert.equal(claude.requests.length, 0, 'no model call after a failed read');
   assert.equal(embedCalls, 0);
 });
 
@@ -149,7 +133,7 @@ test('reject a groupId that is not a positive integer with 400 before querying',
     assert.equal(res.status, 400, `expected 400 for groupId=${JSON.stringify(groupId)}`);
     assert.deepEqual(res.body, { error: 'groupId must be a positive integer.' });
     assert.equal(pool.queries.length, 0, `no query for groupId=${JSON.stringify(groupId)}`);
-    assert.equal(openaiCalls, 0);
+    assert.equal(claude.requests.length, 0);
   }
 });
 
@@ -174,7 +158,7 @@ test('a positive integer groupId, as a number or a numeric string, reaches the q
     assert.equal(res.body.warning, 'exact_match');
     const groupRead = pool.queries.find((q) => /FROM topics WHERE group_id = \$1/.test(q.text));
     assert.deepEqual(groupRead.params, [Number(groupId)], 'the group-topics read gets the parsed integer');
-    assert.equal(openaiCalls, 1);
+    assert.equal(claude.requests.length, 1);
   }
 });
 

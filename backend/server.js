@@ -44,7 +44,8 @@ const checkQuota = require('./middleware/checkQuota');
 const errorHandler = require('./middleware/errorHandler');
 const { feedbackLimiter } = require('./middleware/feedbackLimiter');
 const { aiGenerationLimiter, aiLimiter, studyLimiter, adminAiLimiter } = require('./middleware/aiLimiters');
-const validityCheck = require('./functions/validityCheck');
+const { runNightlyValidityChecks } = require('./functions/nightlyValidityCheck');
+const { createAiJobHealth } = require('./functions/aiJobHealth');
 const { checkSchemaDrift, logSchemaDrift, listAppliedMigrations } = require('./functions/schemaDrift');
 const { isGenerationPaused, PAUSE_ENV } = require('./functions/generationPause');
 const { getScheduledDailyCap, CAP_ENV } = require('./functions/scheduledGenerationCap');
@@ -119,20 +120,26 @@ checkSchemaDrift(pool).then(logSchemaDrift).catch(err =>
     console.error('[schema] drift check threw:', err.message)
 );
 
+const readAiJobHealth = createAiJobHealth(pool);
+
 // Health check (public).
 //
 // Returns 200 whenever the database is reachable, even when the schema has drifted:
 // this path is the platform health probe, so failing it on drift would restart the
-// app. Drift is reported in the body (`schema`/`pendingMigrations`) and by /ready.
+// app. Drift is reported in the body (`schema`/`pendingMigrations`) and by /ready. The
+// same goes for scheduled AI jobs that have stopped: `generation`/`review` here, and
+// /health/ai answers 503 for them.
 app.get('/health', async (req, res) => {
     try {
         await pool.query('SELECT 1');
         const drift = await checkSchemaDrift(pool);
+        const aiJobs = await readAiJobHealth();
         res.json({
             status: 'healthy',
             schema: drift.status,                                  // ok | drift | unknown
-            // Whether new question generation is paused (functions/generationPause.js).
-            generation: isGenerationPaused() ? 'paused' : 'running',
+            // Whether the scheduled AI jobs still produce anything (functions/aiJobHealth.js).
+            generation: aiJobs.generation,                         // running | paused | off | stopped | unknown
+            review: aiJobs.review,                                 // running | stopped | unknown
             // The scheduled jobs' combined daily cap (functions/scheduledGenerationCap.js); null = no cap.
             scheduledDailyCap: getScheduledDailyCap(),
             // Whether the free daily question limit applies (functions/paywallSwitch.js).
@@ -145,6 +152,9 @@ app.get('/health', async (req, res) => {
         res.status(503).json({ status: 'unhealthy', error: err.message });
     }
 });
+
+// Whether the scheduled AI jobs still work (public): 503 when one has stopped.
+require('./routes/aiHealth')(app, readAiJobHealth);
 
 // Readiness check (public) — issues #115 / #116.
 //
@@ -183,20 +193,9 @@ cron.schedule('0 2 * * *', () => {
     checkVideoRatings(pool).catch(err => console.error('[video-ratings-cron] Failed:', err));
 }, { timezone: 'UTC' });
 
-// Cron: validity check at 3 AM daily — runs ceil(total_questions / 90) times
-// so every question is checked once per 90-day window regardless of DB size.
-cron.schedule('0 3 * * *', async () => {
-    try {
-        const { rows } = await pool.query('SELECT COUNT(*) FROM questions WHERE deleted_at IS NULL');
-        const total = parseInt(rows[0].count, 10);
-        const runs = Math.max(1, Math.ceil(total / 90));
-        console.log(`[validity-cron] ${total} questions — running ${runs} check(s)`);
-        for (let i = 0; i < runs; i++) {
-            await validityCheck(app, pool);
-        }
-    } catch (err) {
-        console.error('[validity-cron] Failed:', err);
-    }
+// Cron: validity check at 3 AM UTC daily, a ninetieth of the bank each night
+cron.schedule('0 3 * * *', () => {
+    runNightlyValidityChecks(pool).catch(err => console.error('[validity-cron] Failed:', err));
 }, { timezone: 'UTC' });
 
 // Cron: topic validation at 4 AM UTC daily
