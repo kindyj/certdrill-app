@@ -261,6 +261,7 @@ app.use('/api', require('./routes/goals')(pool));
 app.use('/api', require('./routes/push')(pool));
 app.use('/api', require('./routes/profile')(pool));
 app.use('/api', require('./routes/feedback')(pool));
+app.use('/api/stripe', require('./routes/stripeBilling')(pool));
 app.use('/api', require('./routes/similarity')(pool));
 app.use('/api', require('./routes/videoRatings')(pool));
 app.use('/api', require('./routes/adminVideos')(pool));
