@@ -1,5 +1,5 @@
 import {
-  fetchPaywallOnForVisitor, isLimited, parsePaywall, readDailyLimit, requestCheckout, requestPortal,
+  fetchPaywallOnForVisitor, isAllowanceSpent, isLimited, parsePaywall, readDailyLimit, requestCheckout, requestPortal,
 } from './subscription';
 import { reply, networkError, timeoutError } from '../testing/dom.testutil';
 
@@ -21,6 +21,15 @@ test('only a user under an on paywall without unlimited access is limited', () =
   expect(isLimited({ enabled: false })).toBe(false);
   expect(isLimited(null)).toBe(false);
   expect(isLimited(undefined)).toBe(false);
+});
+
+test('the allowance is spent only for a limited user who has been served all of it', () => {
+  const paywall = { enabled: true, limit: 5, served: 5, unlimited: false };
+  expect(isAllowanceSpent(paywall)).toBe(true);
+  expect(isAllowanceSpent({ ...paywall, served: 4 })).toBe(false);
+  expect(isAllowanceSpent({ ...paywall, unlimited: true })).toBe(false);
+  expect(isAllowanceSpent({ enabled: false })).toBe(false);
+  expect(isAllowanceSpent(null)).toBe(false);
 });
 
 test('readDailyLimit reads a 402 and leaves every other response alone', async () => {
@@ -48,6 +57,23 @@ describe('fetchPaywallOnForVisitor', () => {
     global.fetch = jest.fn(answer);
     expect(await fetchPaywallOnForVisitor()).toBe(expected);
   });
+
+  test('a server that does not answer within 5 seconds counts as off', async () => {
+    jest.useFakeTimers();
+    try {
+      global.fetch = jest.fn((url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => timeoutError().catch(reject));
+      }));
+      const answer = fetchPaywallOnForVisitor();
+      const { signal } = global.fetch.mock.calls[0][1];
+      jest.advanceTimersByTime(4900);
+      expect(signal.aborted).toBe(false);
+      jest.advanceTimersByTime(200);
+      expect(await answer).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 test('requestCheckout posts the plan key and returns the url', async () => {
@@ -62,7 +88,8 @@ test('requestCheckout posts the plan key and returns the url', async () => {
 
 test.each([
   ['409', () => reply(409, { error: 'already_subscribed' }), 'This account already has a subscription. Reload the page to see it.'],
-  ['429', () => reply(429, { error: 'x' }), 'Checkout did not open. There were too many attempts. Please try again later.'],
+  ['429', () => reply(429, { error: 'Too many requests. Please try again in about 9 minutes.' }), 'Checkout did not open. Too many requests. Please try again in about 9 minutes.'],
+  ['429 without a sentence', () => reply(429, { error: { code: 1 } }), 'Checkout did not open. Please try again.'],
   ['503', () => reply(503, { error: 'payments_unavailable' }), 'Checkout did not open. Payments are not available right now. Please try again later.'],
   ['500', () => reply(500, { error: 'boom' }), 'Checkout did not open. Please try again.'],
   ['network failure', () => networkError(), 'Checkout did not open. Please try again.'],
@@ -76,6 +103,7 @@ test.each([
 test.each([
   ['404 for no subscription', () => reply(404, { error: 'no_subscription' }), 'Subscription management did not open. It is not available for this account.'],
   ['404 from a server without the route', () => reply(404), 'Subscription management did not open. It is not available for this account.'],
+  ['429', () => reply(429, { error: 'Too many requests. Please try again in about 1 minute.' }), 'Subscription management did not open. Too many requests. Please try again in about 1 minute.'],
   ['503', () => reply(503, { error: 'payments_unavailable' }), 'Subscription management did not open. It is not available right now. Please try again later.'],
 ])('requestPortal gives a message for a %s', async (_, answer, message) => {
   expect(await requestPortal(answer)).toMatchObject({ ok: false, message });

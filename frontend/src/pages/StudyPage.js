@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
 import { useRoles } from '../context/RolesContext';
 import { settleWrite } from '../api/settleWrite';
-import { isLimited, readDailyLimit } from '../api/subscription';
+import { isAllowanceSpent, isLimited, readDailyLimit } from '../api/subscription';
 import './Study.css';
 
 import SelectDomain from './StudyPageComponents/SelectDomain';
@@ -23,7 +23,8 @@ function Study() {
   // takes the place of the question.
   const [limitReached, setLimitReached] = useState(null);
   // How many times the server has been asked for questions, and how many of the ones it
-  // sent have not been on the card yet. Both feed the count of questions left today.
+  // sent are new today and have not been on the card yet. Both feed the count of questions
+  // left today.
   const [questionReads, setQuestionReads] = useState(0);
   const [unseenCount, setUnseenCount] = useState(0);
 
@@ -235,6 +236,12 @@ function Study() {
   };
 
   const handleGenerateQuestions = async () => {
+    // The server would make the question but not send it, so refuse before the paid call.
+    // The button is also hidden then; this guard covers a stale page.
+    if (isAllowanceSpent(paywall)) {
+      setLimitReached({ limit: paywall.limit });
+      return;
+    }
     setLoading(true);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 90000);
@@ -555,7 +562,8 @@ function Study() {
   const daysRemaining = goalDate ? Math.floor((new Date(goalDate) - new Date()) / (1000 * 60 * 60 * 24)) : null;
 
   const goalPace = (() => {
-    if (!goalDate || !startDate || questions.length === 0) return null;
+    // A limited user's list is cut to the day's allowance, so it says nothing about readiness.
+    if (limited || !goalDate || !startDate || questions.length === 0) return null;
     // Parse as local midnight to avoid UTC offset shifting the date by a day
     const parseLocal = (str) => {
       const [y, m, d] = str.split('-').map(Number);
@@ -796,7 +804,7 @@ function Study() {
             </p>
           )}
           {limitReached ? (
-            <UpgradePrompt limit={limitReached.limit} resetsAt={limitReached.resetsAt} />
+            <UpgradePrompt limit={limitReached.limit} resetsAt={limitReached.resetsAt} takeFocus />
           ) : (
             <QuestionsList
               questions={questions}
@@ -814,6 +822,7 @@ function Study() {
               onLimitReached={setLimitReached}
               onQuestionsRead={countQuestionRead}
               onUnseenChange={setUnseenCount}
+              noneLeftToday={questionsLeft === 0}
             />
           )}
         </main>

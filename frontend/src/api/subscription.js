@@ -5,6 +5,7 @@ import { settleWrite } from './settleWrite';
 
 const API = process.env.REACT_APP_API_URL;
 const REDIRECT_TIMEOUT_MS = 20000;
+const HEALTH_TIMEOUT_MS = 5000;
 
 const OFF = { enabled: false };
 
@@ -27,18 +28,28 @@ export function isLimited(paywall) {
   return paywall?.enabled === true && !paywall.unlimited;
 }
 
+// Whether a limited user has had every new question the server will send today. The server
+// can still send again the ones it already sent.
+export function isAllowanceSpent(paywall) {
+  return isLimited(paywall) && paywall.served >= paywall.limit;
+}
+
 /**
  * Whether the paywall is on, for a visitor who is not signed in and so cannot read
  * GET /api/me. GET /health is public and carries `paywall: 'on' | 'off'`. A response
- * without the field, or no response, counts as off.
+ * without the field, or none within 5 seconds, counts as off.
  */
 export async function fetchPaywallOnForVisitor() {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
-    const res = await fetch(`${API}/health`);
+    const res = await fetch(`${API}/health`, { signal: controller.signal });
     const body = await res.json();
     return body?.paywall === 'on';
   } catch {
     return false;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -55,17 +66,17 @@ export async function readDailyLimit(res) {
   return { limit: body?.limit, resetsAt: body?.resetsAt };
 }
 
+// A 429 is not in these lists: its `error` text says how long to wait, and settleWrite
+// already puts that text in the message.
 const CHECKOUT_FAILED = 'Checkout did not open.';
 const CHECKOUT_MESSAGES = {
   409: 'This account already has a subscription. Reload the page to see it.',
-  429: `${CHECKOUT_FAILED} There were too many attempts. Please try again later.`,
   503: `${CHECKOUT_FAILED} Payments are not available right now. Please try again later.`,
 };
 
 const PORTAL_FAILED = 'Subscription management did not open.';
 const PORTAL_MESSAGES = {
   404: `${PORTAL_FAILED} It is not available for this account.`,
-  429: `${PORTAL_FAILED} There were too many attempts. Please try again later.`,
   503: `${PORTAL_FAILED} It is not available right now. Please try again later.`,
 };
 

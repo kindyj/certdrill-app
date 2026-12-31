@@ -105,6 +105,8 @@ describe('signed in', () => {
     ['a 503', () => reply(503, { error: 'payments_unavailable' }), 'not available right now'],
     ['a network failure', () => networkError(), 'Checkout did not open. Please try again.'],
     ['a 200 without a url', () => reply(200, {}), 'Checkout did not open. Please try again.'],
+    ['a 202 that carries a url', () => reply(202, { url: CHECKOUT_URL }), 'Checkout did not open. Please try again.'],
+    ['a 500 that carries a url', () => reply(500, { url: CHECKOUT_URL }), 'Checkout did not open. Please try again.'],
   ])('%s shows a message, goes nowhere and enables the buttons again', async (_, answer, message) => {
     mockAuthFetch.mockImplementation(answer);
     const c = await show();

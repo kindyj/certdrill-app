@@ -12,6 +12,9 @@
     margin: 0 0 10px;
 }
 
+/* Focused by script only; it is not a control. */
+.upgrade-prompt-title:focus { outline: none; }
+
 .upgrade-prompt-text {
     font-size: 15px;
     line-height: 1.7;
