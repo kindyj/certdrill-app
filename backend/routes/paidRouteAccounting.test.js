@@ -50,6 +50,7 @@ stub('../functions/generateQuestion', async () => {
 
 // MUST come after the stubs.
 const checkQuota = require('../middleware/checkQuota');
+const { quotaConnect } = require('../middleware/quotaClient.testutil');
 const { aiGenerationLimiter, aiLimiter, studyLimiter } = require('../middleware/aiLimiters');
 const newTopic = require('./newTopic');
 const newLabGuide = require('./newLabGuide');
@@ -104,6 +105,7 @@ const pool = {
     throw new Error(`fake pool does not understand: ${sql.slice(0, 120)}`);
   },
 };
+pool.connect = quotaConnect(pool.query);
 
 // ---- app, mounted as server.js mounts it ----------------------------------------------------
 const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
