@@ -5,15 +5,31 @@ import FreeTextAnswerForm from './FreeTextAnswerForm';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
 import { useRoles } from '../../context/RolesContext';
 import { settleWrite } from '../../api/settleWrite';
+import { isAllowanceSpent, isLimited, readDailyLimit } from '../../api/subscription';
+import UpgradePrompt from '../../components/UpgradePrompt';
 
 // Strip markdown link syntax [text](url) left by OpenAI citation injection
 const stripMarkdownLinks = (text) =>
   typeof text === 'string' ? text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1').replace(/\s*\(https?:\/\/\S+\)/g, '').trim() : text;
 
+// The server counts a user's questions by UTC day.
+const utcDay = (date) => Math.floor(new Date(date).getTime() / 86400000);
+const answeredThisUtcDay = (question) => utcDay(question.last_answered_at) === utcDay(new Date());
+
 function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode, onGenerateQuestion, generatingQuestion,
-  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading }) {
+  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading,
+  onLimitReached, onQuestionsRead, onUnseenChange, noneLeftToday }) {
   const { authFetch } = useAuthFetch();
-  const { generationPaused } = useRoles();
+  const { generationPaused, paywall } = useRoles();
+  const limited = isLimited(paywall);
+  const allowanceSpent = isAllowanceSpent(paywall);
+  // The questions of the last list that have not been on the card. Every question the server
+  // sends counts toward a limited user's day, so they are all shown before more are asked for.
+  const unseenRef = useRef([]);
+  // The ids that have been on the card. The server sends a question again the same day
+  // without counting it, so one of these waiting in the list is not a question left today.
+  const shownRef = useRef(new Set());
+  const [loadingNext, setLoadingNext] = useState(false);
   const prefetchRef = useRef(null);
   const [currentQuestion, setRandomQuestion] = useState(null);
   const [selectedAnswer, setSelectedAnswer] = useState('');
@@ -64,10 +80,31 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     };
   };
 
+  const keepUnseen = (list) => {
+    unseenRef.current = list;
+    onUnseenChange?.(list.filter((q) => !shownRef.current.has(q.id) && !answeredThisUtcDay(q)).length);
+  };
+
+  // Splits a list from the server into the question for the card and the ones to keep.
+  const takeFirst = ([first, ...rest]) => {
+    if (first) shownRef.current.add(first.id);
+    keepUnseen(rest);
+    return first;
+  };
+
+  // A question ready for the card, with its options in random order.
+  const prepareQuestion = (question) => {
+    const parsed = parseQuestion(question);
+    parsed.options = [...parsed.options].sort(() => Math.random() - 0.5);
+    return parsed;
+  };
+
   useEffect(() => {
     questionLoadRef.current += 1;
     questionsRef.current = questions;
     prefetchRef.current = null;
+    takeFirst(questions);
+    setLoadingNext(false);
     if (questions && questions.length > 0) {
       setRandomQuestion(parseQuestion(questions[0]));
       setIsAnswerVisible(false);
@@ -92,14 +129,14 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setConfidenceSaving(false);
     setConfidenceError(null);
     setAdminError(null);
-  }, [questions]);
+  }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; }
-  }, [selectedDomain]);
+    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; keepUnseen([]); }
+  }, [selectedDomain]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!currentQuestion) {
-    if (questionsLoading) {
+    if (questionsLoading || loadingNext) {
       return (
         <div className="study-empty">
           <span className="study-empty-icon">⏳</span>
@@ -117,7 +154,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
               ? 'No questions yet for this topic.'
               : 'Select a domain, group, and topic to start studying'}
         </p>
-        {selectedTopic && (
+        {selectedTopic && allowanceSpent && <UpgradePrompt limit={paywall.limit} />}
+        {selectedTopic && !allowanceSpent && (
           <GenerateButtons
             onGenerateQuestion={onGenerateQuestion}
             generatingQuestion={generatingQuestion}
@@ -346,6 +384,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
   const triggerPrefetch = () => {
     prefetchRef.current = null;
+    // A question fetched ahead would use up one of a limited user's questions unseen.
+    if (limited) return;
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
@@ -353,9 +393,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       .then(res => res.json())
       .then(data => {
         if (!data?.[0]) return;
-        const parsed = parseQuestion(data[0]);
-        parsed.options = [...parsed.options].sort(() => Math.random() - 0.5);
-        prefetchRef.current = { question: parsed, allQuestions: data };
+        prefetchRef.current = { question: prepareQuestion(data[0]), allQuestions: data };
       })
       .catch(() => {});
   };
@@ -388,18 +426,30 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       setRandomQuestion(prefetched.question);
       return;
     }
+    if (limited && unseenRef.current.length > 0) {
+      setRandomQuestion(prepareQuestion(takeFirst(unseenRef.current)));
+      return;
+    }
+    if (limited) setLoadingNext(true);
+    const load = questionLoadRef.current;
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
     authFetch(url)
-      .then((res) => res.json())
-      .then((data) => {
-        const parsed = parseQuestion(data[0]);
-        const shuffled = [...parsed.options].sort(() => Math.random() - 0.5);
-        parsed.options = shuffled;
-        setRandomQuestion(parsed);
+      .then(async (res) => {
+        const limit = await readDailyLimit(res);
+        if (limit) {
+          if (questionLoadRef.current === load) onLimitReached(limit);
+          return;
+        }
+        const data = await res.json();
+        onQuestionsRead?.();
+        // The learner has moved to another topic: this list is not for the card any more.
+        if (questionLoadRef.current !== load) return;
+        setRandomQuestion(prepareQuestion(takeFirst(data)));
       })
-      .catch((err) => console.error('Error fetching questions:', err));
+      .catch((err) => console.error('Error fetching questions:', err))
+      .finally(() => { if (questionLoadRef.current === load) setLoadingNext(false); });
   };
 
   const allAnswered = questions.length > 0 &&
@@ -417,6 +467,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       answered.getDate() === today.getDate()
     );
   })();
+
+  // The day's last question has been dealt with, so the way on is a plan, not Generate.
+  const showUpgrade = noneLeftToday && !questionsLoading &&
+    (isAnswerVisible || answeredThisUtcDay(currentQuestion));
 
   const totalQuestions = questions.length;
   const neededConfidence = totalQuestions * 3;
@@ -436,8 +490,9 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
   return (
     <div>
-      {/* Stats bar */}
-      <div className="study-stats-bar">
+      {/* Stats bar. Not for a limited user: their list is cut to the day's allowance, so its
+          totals are not the topic's. */}
+      {!limited && <div className="study-stats-bar">
         <div className="study-stat">
           <span className="study-stat-value">{totalQuestions}</span>
           <span className="study-stat-label">Questions</span>
@@ -464,7 +519,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Question card */}
       <div className="study-question-card">
@@ -740,8 +795,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         </div>
       </div>
 
+      {showUpgrade && <UpgradePrompt limit={paywall.limit} />}
+
       {/* Generate question — only shown once all existing questions have been answered */}
-      {allAnswered && !isRandomMode && (
+      {allAnswered && !isRandomMode && !allowanceSpent && (
         <GenerateButtons
           onGenerateQuestion={onGenerateQuestion}
           generatingQuestion={generatingQuestion}
@@ -752,7 +809,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
           batchProgress={batchProgress}
         />
       )}
-      {allAnswered && isRandomMode && (
+      {allAnswered && isRandomMode && !showUpgrade && (
         <div className="study-generate-area">
           <button className="study-btn-generate" onClick={loadNewQuestion}>
             Load More Questions
