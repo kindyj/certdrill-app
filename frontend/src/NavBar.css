@@ -219,6 +219,54 @@
     background: var(--color-surface);
 }
 
+/* Upgrade and Manage subscription: shown only while the paywall is on */
+.navbar-link-upgrade {
+    color: var(--color-focus-ring);
+    font-weight: 600;
+}
+
+.navbar-manage-btn {
+    background: none;
+    border: none;
+    font-family: 'Outfit', sans-serif;
+    cursor: pointer;
+}
+
+.navbar-manage-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* On wide screens Manage subscription is in the bar; on phones and tablets it does not fit
+   there and is in the menu. */
+.navbar-links .navbar-manage-item { display: none; }
+
+.navbar-message {
+    position: absolute;
+    top: 62px;
+    right: 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    box-sizing: border-box;
+    max-width: min(440px, calc(100% - 24px));
+    margin: 12px;
+    padding: 12px 16px;
+    background: var(--color-bg);
+    border: 1px solid var(--color-error-border);
+    border-radius: 10px;
+    color: var(--color-error);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.navbar-message p { margin: 0; }
+
+.navbar-message button {
+    background: none;
+    border: none;
+    color: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+
 /* ── Mobile NavBar ── */
 .navbar-hamburger { display: none; }
 
@@ -281,6 +329,15 @@
     .navbar-auth { gap: 4px; }
 
     .navbar-btn-feedback { display: none; }
+
+    .navbar-manage-btn--bar { display: none; }
+
+    .navbar-links .navbar-manage-item { display: block; }
+
+    .navbar-links .navbar-manage-btn {
+        box-sizing: border-box;
+        text-align: left;
+    }
 }
 
 /* ── Install app: an entry in the phone and tablet menu only. Desktop browsers show
@@ -315,4 +372,10 @@
     }
 
     .navbar-btn-signin { padding: 6px 12px; }
+}
+
+/* Upgrade is wider than Admin, whose place it takes; at 320px its side padding goes so that
+   Sign Out stays on the screen. */
+@media (max-width: 360px) {
+    .navbar-auth .navbar-link-upgrade { padding: 6px 0; }
 }

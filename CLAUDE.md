@@ -165,6 +165,16 @@ Stripe tells the app about subscriptions through `POST /api/stripe/webhook` (`ro
 - **The client pins the API version the installed SDK was built for** (`STRIPE_API_VERSION`); `functions/stripeClient.test.js` fails when an SDK upgrade changes it, so the fields read are checked against Stripe's changelog before the pin moves.
 - **Tests replace the SDK with `routes/stripeWebhook.testutil.js`'s stand-in,** installed before the router is required; it keeps the SDK's own signature helpers. The SQL is tested in `routes/stripeWebhook.db.test.js`, including three tests that commit rows to get real concurrent connections: two events for one subscription, a lock wait that times out, and a burst of events whose fetch is slow while the app's pool is queried.
 
+### Pricing, upgrade and subscription screens (frontend)
+
+- **`frontend/src/api/subscription.js` is the only file that knows the paywall's API:** field names, statuses, error codes and the message for each. Prices and the fallback limit are in `src/constants/pricing.js`; the limit shown to a signed-in user comes from `/api/me`.
+- **Nothing shows unless `paywall.enabled` is `true`** in `GET /api/me`. A missing field means off, and `null` means the lookup failed. With it off, the navigation and Study must look and behave as if these screens did not exist, and `/pricing` and `/subscription/*` go to the home page. A failed lookup hides everything too, except the success page, which stays: it must not hide the result of a payment.
+- **A signed-out visitor cannot read `/api/me`, so `/pricing` reads `paywall: 'on' | 'off'` from the public `GET /health`.** A response without that field counts as off.
+- **Check a question route's response with `readDailyLimit(res)` before treating it as failed.** 402 is the daily limit and shows `UpgradePrompt`, not an error.
+- **For a user with a limit, Study fetches nothing ahead and shows every question of a list before asking for another,** because the server counts a question when it sends it. An unlimited user keeps the prefetch.
+- **Never treat arriving at `/subscription/success` as payment.** Only `plan: 'subscribed'` from `/api/me` confirms it.
+- **Open a Stripe page only through `useStripeRedirect`,** which navigates on a 200 with an https `url` and otherwise returns a message. There is no Stripe SDK in the frontend.
+
 ### Feedback is also the admin alert queue
 
 Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every other `type` (`question_flag`, `question_validity`, `video_rating`, `topic_validation`, `new_topic`) is written by the server and never through that route, which is why the route accepts only the three user types.

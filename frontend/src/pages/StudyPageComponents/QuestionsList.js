@@ -5,15 +5,22 @@ import FreeTextAnswerForm from './FreeTextAnswerForm';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
 import { useRoles } from '../../context/RolesContext';
 import { settleWrite } from '../../api/settleWrite';
+import { isLimited, readDailyLimit } from '../../api/subscription';
 
 // Strip markdown link syntax [text](url) left by OpenAI citation injection
 const stripMarkdownLinks = (text) =>
   typeof text === 'string' ? text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1').replace(/\s*\(https?:\/\/\S+\)/g, '').trim() : text;
 
 function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode, onGenerateQuestion, generatingQuestion,
-  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading }) {
+  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading,
+  onLimitReached, onQuestionsRead, onUnseenChange }) {
   const { authFetch } = useAuthFetch();
-  const { generationPaused } = useRoles();
+  const { generationPaused, paywall } = useRoles();
+  const limited = isLimited(paywall);
+  // The questions of the last list that have not been on the card. Every question the server
+  // sends counts toward a limited user's day, so they are all shown before more are asked for.
+  const unseenRef = useRef([]);
+  const [loadingNext, setLoadingNext] = useState(false);
   const prefetchRef = useRef(null);
   const [currentQuestion, setRandomQuestion] = useState(null);
   const [selectedAnswer, setSelectedAnswer] = useState('');
@@ -64,10 +71,24 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     };
   };
 
+  const keepUnseen = (list) => {
+    unseenRef.current = list;
+    onUnseenChange?.(list.length);
+  };
+
+  // A question ready for the card, with its options in random order.
+  const prepareQuestion = (question) => {
+    const parsed = parseQuestion(question);
+    parsed.options = [...parsed.options].sort(() => Math.random() - 0.5);
+    return parsed;
+  };
+
   useEffect(() => {
     questionLoadRef.current += 1;
     questionsRef.current = questions;
     prefetchRef.current = null;
+    keepUnseen(questions.slice(1));
+    setLoadingNext(false);
     if (questions && questions.length > 0) {
       setRandomQuestion(parseQuestion(questions[0]));
       setIsAnswerVisible(false);
@@ -92,14 +113,14 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setConfidenceSaving(false);
     setConfidenceError(null);
     setAdminError(null);
-  }, [questions]);
+  }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; }
-  }, [selectedDomain]);
+    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; keepUnseen([]); }
+  }, [selectedDomain]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!currentQuestion) {
-    if (questionsLoading) {
+    if (questionsLoading || loadingNext) {
       return (
         <div className="study-empty">
           <span className="study-empty-icon">⏳</span>
@@ -346,6 +367,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
   const triggerPrefetch = () => {
     prefetchRef.current = null;
+    // A question fetched ahead would use up one of a limited user's questions unseen.
+    if (limited) return;
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
@@ -353,9 +376,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       .then(res => res.json())
       .then(data => {
         if (!data?.[0]) return;
-        const parsed = parseQuestion(data[0]);
-        parsed.options = [...parsed.options].sort(() => Math.random() - 0.5);
-        prefetchRef.current = { question: parsed, allQuestions: data };
+        prefetchRef.current = { question: prepareQuestion(data[0]), allQuestions: data };
       })
       .catch(() => {});
   };
@@ -388,18 +409,31 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       setRandomQuestion(prefetched.question);
       return;
     }
+    if (limited && unseenRef.current.length > 0) {
+      const [next, ...rest] = unseenRef.current;
+      keepUnseen(rest);
+      setRandomQuestion(prepareQuestion(next));
+      return;
+    }
+    if (limited) setLoadingNext(true);
+    const load = questionLoadRef.current;
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
     authFetch(url)
-      .then((res) => res.json())
-      .then((data) => {
-        const parsed = parseQuestion(data[0]);
-        const shuffled = [...parsed.options].sort(() => Math.random() - 0.5);
-        parsed.options = shuffled;
-        setRandomQuestion(parsed);
+      .then(async (res) => {
+        const limit = await readDailyLimit(res);
+        if (limit) {
+          if (questionLoadRef.current === load) onLimitReached(limit);
+          return;
+        }
+        const data = await res.json();
+        setRandomQuestion(prepareQuestion(data[0]));
+        keepUnseen(data.slice(1));
+        onQuestionsRead?.();
       })
-      .catch((err) => console.error('Error fetching questions:', err));
+      .catch((err) => console.error('Error fetching questions:', err))
+      .finally(() => setLoadingNext(false));
   };
 
   const allAnswered = questions.length > 0 &&

@@ -321,6 +321,18 @@
     color: var(--color-accent);
 }
 
+/* Free questions left today, for users with a daily limit */
+.study-questions-left {
+    font-size: 14px;
+    color: var(--color-text-muted);
+    margin: 0 64px 20px 0;
+}
+
+.study-questions-left strong {
+    color: var(--color-text);
+    font-weight: 600;
+}
+
 /* Stats bar */
 .study-stats-bar {
     display: flex;
@@ -1671,6 +1683,11 @@
         left: 0;
         box-shadow: 4px 0 24px rgba(0,0,0,0.4);
     }
+
+    /* The drawer is 309px wide with its padding and border, so -280px leaves its edge over the
+       text. Moved fully off the screen here only where the daily count or the upgrade prompt
+       is shown; drop this rule once the drawer's own offset is corrected. */
+    .study-page--limited .study-sidebar:not(.study-sidebar--open) { left: -309px; }
 
     /* Overlay backdrop */
     .study-sidebar-overlay {

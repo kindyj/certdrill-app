@@ -18,6 +18,9 @@ import TopicsTab from './pages/admin/TopicsTab';
 import QuestionsTab from './pages/admin/QuestionsTab';
 import PrivacyPage from './pages/PrivacyPage';
 import FaqPage from './pages/FaqPage';
+import PricingPage from './pages/PricingPage';
+import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
+import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
 import NavBarThing from './NavBar';
 import FeedbackButton from './components/FeedbackButton';
 import OfflineBanner from './components/OfflineBanner';
@@ -53,6 +56,9 @@ function App() {
             </Route>
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/faq" element={<FaqPage />} />
+            <Route path="/pricing" element={authLoading ? null : <PricingPage />} />
+            <Route path="/subscription/success" element={authLoading ? null : (isAuthenticated ? <SubscriptionSuccessPage /> : <Navigate to="/login" replace />)} />
+            <Route path="/subscription/cancelled" element={authLoading ? null : (isAuthenticated ? <SubscriptionCancelledPage /> : <Navigate to="/" replace />)} />
           </Routes>
 
           <FeedbackButton />
