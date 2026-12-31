@@ -27,7 +27,7 @@ require.cache[generateQuestionPath] = {
     loaded: true,
     exports: async (pool, topicId, opts) => {
         calls.push({ topicId, opts });
-        return { id: 5, question_text: 'stub question' };
+        return [{ id: 5, question_text: 'stub question' }];
     },
 };
 
@@ -35,6 +35,7 @@ require.cache[generateQuestionPath] = {
 const newQuestion = require('./newQuestion');
 const aiLogger = require('../middleware/aiLogger');
 const checkQuota = require('../middleware/checkQuota');
+const { quotaConnect } = require('../middleware/quotaClient.testutil');
 const { PAUSE_ENV, PAUSED_MESSAGE } = require('../functions/generationPause');
 const { CAP_ENV } = require('../functions/scheduledGenerationCap');
 const { SCHEDULED_SOURCES } = require('../functions/scheduledGenerationCount');
@@ -45,7 +46,7 @@ const { SCHEDULED_SOURCES } = require('../functions/scheduledGenerationCount');
 const fakePool = () => {
     const usage = [];
     let nextId = 1;
-    return {
+    const pool = {
         usageRows: () => usage,
         query: async (text, params) => {
             if (/INSERT INTO users/i.test(text)) return { rows: [{ id: 42 }] };
@@ -66,6 +67,8 @@ const fakePool = () => {
             return { rows: [] };
         },
     };
+    pool.connect = quotaConnect(pool.query);
+    return pool;
 };
 
 // Mirrors server.js:239-242 + :279 — auth, then the AI middleware chain on the

@@ -72,6 +72,27 @@ async function isSubscribed(pool, userId) {
     return rows[0].subscribed === true;
 }
 
+// The statuses a Stripe subscription never leaves.
+const ENDED_STATUSES = Object.freeze(['canceled', 'incomplete_expired']);
+
+const STRIPE_CUSTOMER_SQL = `
+    SELECT stripe_customer_id
+    FROM stripe_subscriptions
+    WHERE user_id = $1
+    ORDER BY status = ANY($2::text[]) DESC, status = ANY($3::text[]), current_period_end DESC NULLS LAST, id
+    LIMIT 1`;
+
+/**
+ * The Stripe customer whose portal the user is sent to. Each checkout makes a new customer,
+ * so a user who subscribed again has several: a subscription in an entitled status comes
+ * first, then one that has not ended, then the latest period.
+ * @returns {Promise<string|null>} null when no subscription is stored for the user.
+ */
+async function stripeCustomerOf(pool, userId) {
+    const { rows } = await pool.query(STRIPE_CUSTOMER_SQL, [userId, ENTITLED_STATUSES, ENDED_STATUSES]);
+    return rows[0]?.stripe_customer_id ?? null;
+}
+
 // ---------------------------------------------------------------------------------------
 // Applying an event
 
@@ -272,5 +293,6 @@ module.exports = {
     SUBSCRIPTION_LOCK_KEY,
     STRIPE_FETCH_DEADLINE_MS,
     isSubscribed,
+    stripeCustomerOf,
     applyStripeEvent,
 };

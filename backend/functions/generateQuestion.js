@@ -6,34 +6,51 @@ const path = require('path');
 
 const fetchTopYouTubeVideo = require('./callYoutube');
 const fetchTopYouTubeVideoShort = require('./callYoutubeShort');
+const { STORED_ENDPOINT } = require('./aiJobHealth');
+const { askClaude, ClaudeCallError } = require('./claude');
 const { findDuplicate } = require('./duplicateCheck');
+const { httpUrl } = require('./httpUrl');
+const { QUESTIONS_SCHEMA, candidateProblem } = require('./questionCandidate');
 const { buildQuestionPrompt } = require('./questionPrompt');
+const { getQuestionsPerCall } = require('./questionsPerCall');
 const { pickSubtopicForGeneration } = require('./subtopicForGeneration');
 const { isGenerationPaused, GenerationPausedError } = require('./generationPause');
 const { claimScheduledSlot } = require('./scheduledGenerationCount');
 
-// A scheduled job's candidate that repeats an existing question is replaced once.
-// Each attempt is a paid model call. A user's request gets one attempt: a second
-// model call would outlast the time the Study page waits for an answer.
+// A scheduled call that stored nothing, because every question repeated an existing one
+// or was malformed, tries once more. Each attempt is a paid model call. A user's request
+// gets one attempt: a second model call would outlast the time the Study page waits.
 const SCHEDULED_ATTEMPTS = 2;
 
+// The Study page stops waiting after 90 seconds, and the embeddings and the video
+// lookups come after the model's answer.
+const USER_DEADLINE_MS = 70 * 1000;
+const SCHEDULED_DEADLINE_MS = 180 * 1000;
+
 /**
- * Generates a new question for the given topic and inserts it into the database.
- * Always uses gpt-5-mini with web search + reasoning for grounded, high-quality questions.
- * A topic with linked subtopics gets its question for the emptiest of them
- * (./subtopicForGeneration.js): the question carries that subtopic, so every topic
- * linked to it serves it, and it is checked against the subtopic's questions,
+ * Generates questions for the given topic and inserts them into the database. One model
+ * call (./claude.js, with web search) returns them all: a scheduled job asks for
+ * SCHEDULED_QUESTIONS_PER_CALL (./questionsPerCall.js), a user's request for one.
+ * Each one is checked against the topic's questions and against the others accepted
+ * from the same call.
+ * A topic with linked subtopics gets its questions for the emptiest of them
+ * (./subtopicForGeneration.js): each carries that subtopic, so every topic
+ * linked to it serves it, and is checked against the subtopic's questions,
  * whichever topic they were generated for, as well as the topic's own untagged ones.
  * @param {object} pool - pg Pool
  * @param {number|string} topicId - topics.id
- * @returns {object} The inserted questions row
- * @throws {Error('too_similar')} if every attempt repeated a question the topic (or subtopic) already has
- *   (./duplicateCheck.js): two attempts for a scheduled job, one for a user's request
+ * @param {object} [options]
+ * @param {string|null} [options.source] - the scheduled job calling, or null for a user's request
+ * @param {number} [options.maxQuestions] - ask for no more than this, when the topic is short of fewer
+ * @returns {Promise<object[]>} the inserted questions rows, at least one
+ * @throws {Error('too_similar')} if nothing was stored because questions repeated ones the topic (or
+ *   subtopic) already has (./duplicateCheck.js)
+ * @throws {ClaudeCallError} if the model gave no usable answer
  * @throws {GenerationPausedError} if QUESTION_GENERATION_PAUSED is set
  * @throws {ScheduledCapReachedError} if `source` is a scheduled job and today's
  *   SCHEDULED_GENERATION_DAILY_CAP is used up
  */
-async function generateQuestion(pool, topicId, { source = null } = {}) {
+async function generateQuestion(pool, topicId, { source = null, maxQuestions = Infinity } = {}) {
     // The choke point for the pause switch (see ./generationPause.js). It sits
     // ABOVE `startTime` and the try, and that placement is load-bearing: the
     // `finally` below inserts an ai_usage row whenever `source` is set, so a
@@ -49,15 +66,15 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
     const claimedUsageId = await claimScheduledSlot(pool, source);
 
     const startTime = Date.now();
+    const stored = [];
     try {
-    let parsedResponse = null;
     let topicName;
 
     // Get the topic name from the database
     const topicResult = await pool.query('SELECT * FROM topics WHERE id = $1 AND deleted_at IS NULL', [topicId]);
     if (!topicResult.rows[0]) throw new Error('topic_not_found');
     topicName = topicResult.rows[0].name;
-    console.log(`Generating question for topic: ${topicName} (id: ${topicId})`);
+    console.log(`Generating for topic: ${topicName} (id: ${topicId})`);
 
     const subtopic = await pickSubtopicForGeneration(pool, topicId);
     if (subtopic) console.log(`Generating for subtopic: ${subtopic.name} (id: ${subtopic.id})`);
@@ -94,130 +111,106 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
         return embeddingResponse.data.map(d => d.embedding);
     };
 
-    // The model is shown what the topic already has, and a candidate that repeats
-    // one of those questions (./duplicateCheck.js) is thrown away. A scheduled job
-    // gets one more try, with the rejected candidate added to what it must avoid.
+    // The model is shown what the topic already has, and a question that repeats one of
+    // those (./duplicateCheck.js) is thrown away. On a second attempt the rejected ones
+    // are added to what it must avoid.
     const questionsToAvoid = existingQuestions.map(q => ({
         question_text: q.question_text,
         correct_answer: q.correct_answer,
     }));
 
+    const count = source ? Math.max(1, Math.min(getQuestionsPerCall(), maxQuestions, subtopic?.room ?? Infinity)) : 1;
     const maxAttempts = source ? SCHEDULED_ATTEMPTS : 1;
-    for (let attempt = 1; attempt <= maxAttempts && !parsedResponse; attempt++) {
-        const attemptStart = Date.now();
-        const newQuestionPrompt = buildQuestionPrompt(promptTemplate, topicName, questionsToAvoid, subtopic, subtopicFocusTemplate);
-
-        const requestBody = {
-            model: 'gpt-5-mini',
-            input: [
-                {
-                    role: 'user',
-                    content: [{ type: 'input_text', text: newQuestionPrompt }],
-                }
-            ],
-            reasoning: { effort: 'medium', summary: 'auto' },
-            tools: [{
-                type: 'web_search',
-                user_location: { type: 'approximate', country: 'US' },
-                search_context_size: 'medium',
-            }],
-        };
-
-        const response = await openai.responses.create(requestBody, { timeout: 180000 });
-
-        const outputItem = response.output?.find(item => item.role === 'assistant');
-        const messageContent = outputItem?.content?.find(c => c.type === 'output_text')?.text?.trim();
-        if (!messageContent) throw new Error('Unexpected response structure from OpenAI');
-
-        console.log(JSON.stringify({
-            type: 'ai_usage',
-            timestamp: new Date().toISOString(),
-            model: response.model,
-            input_tokens: response.usage?.input_tokens,
-            output_tokens: response.usage?.output_tokens,
-            duration_ms: Date.now() - attemptStart,
-        }));
-
-        const candidate = JSON.parse(messageContent);
-
-        const [questionEmbedding] = await embedTexts([candidate.question_text]);
-        const { duplicateOf, compared } = await findDuplicate({
-            questionEmbedding,
-            correctAnswer: candidate.correct_answer,
-            existingQuestions,
-            embedTexts,
+    const accepted = [];
+    let repeats = 0;
+    for (let attempt = 1; attempt <= maxAttempts && accepted.length === 0; attempt++) {
+        const answer = await askClaude({
+            caller: 'generation',
+            prompt: buildQuestionPrompt(promptTemplate, topicName, questionsToAvoid, subtopic, subtopicFocusTemplate, count),
+            schema: QUESTIONS_SCHEMA,
+            deadlineMs: source ? SCHEDULED_DEADLINE_MS : USER_DEADLINE_MS,
         });
 
-        // One line for every candidate that came close in wording to something the
-        // topic has, rejected or not: it is the record the two thresholds are
-        // judged against later.
-        if (compared.length > 0) {
-            console.log(JSON.stringify({
-                type: 'duplicate_check',
-                timestamp: new Date().toISOString(),
-                topic_id: Number(topicId),
-                subtopic_id: subtopic ? subtopic.id : null,
-                attempt,
-                rejected: duplicateOf !== null,
-                question_text: candidate.question_text,
-                correct_answer: candidate.correct_answer,
-                compared,
-            }));
-        }
+        const candidates = answer.questions.slice(0, count).filter((candidate) => {
+            const problem = candidateProblem(candidate);
+            if (problem) console.warn(`[generateQuestion] dropped a malformed question for topic ${topicId}: ${problem}`);
+            return !problem;
+        });
+        if (candidates.length === 0) continue;
 
-        if (duplicateOf) {
-            questionsToAvoid.push({
-                question_text: candidate.question_text,
-                correct_answer: candidate.correct_answer,
+        const embeddings = await embedTexts(candidates.map(c => c.question_text));
+        for (const [i, candidate] of candidates.entries()) {
+            const { duplicateOf, compared } = await findDuplicate({
+                questionEmbedding: embeddings[i],
+                correctAnswer: candidate.correct_answer,
+                // The ones already accepted from this call have no id yet.
+                existingQuestions: [...existingQuestions, ...accepted],
+                embedTexts,
             });
-        } else {
-            parsedResponse = candidate;
-            parsedResponse.embedding = questionEmbedding;
+
+            // One line for every candidate that came close in wording to something the
+            // topic has, rejected or not: it is the record the two thresholds are
+            // judged against later.
+            if (compared.length > 0) {
+                console.log(JSON.stringify({
+                    type: 'duplicate_check',
+                    timestamp: new Date().toISOString(),
+                    topic_id: Number(topicId),
+                    subtopic_id: subtopic ? subtopic.id : null,
+                    attempt,
+                    rejected: duplicateOf !== null,
+                    question_text: candidate.question_text,
+                    correct_answer: candidate.correct_answer,
+                    compared,
+                }));
+            }
+
+            if (duplicateOf) {
+                repeats++;
+                questionsToAvoid.push({
+                    question_text: candidate.question_text,
+                    correct_answer: candidate.correct_answer,
+                });
+            } else {
+                accepted.push({ ...candidate, id: null, embedding: embeddings[i] });
+            }
         }
     }
 
-    if (!parsedResponse) {
-        throw new Error('too_similar');
+    if (accepted.length === 0) {
+        if (repeats > 0) throw new Error('too_similar');
+        throw new ClaudeCallError('unusable', 'no well-formed question in the answer');
     }
 
-    parsedResponse.topic_id = topicId;
+    for (const question of accepted) {
+        const youtubeVideo = await fetchTopYouTubeVideo(question.youtube_keywords);
+        const shortYoutubeVideo = await fetchTopYouTubeVideoShort(question.youtube_keywords);
 
-    // Stringify options, incorrect_explanations, and key_terms for DB storage
-    parsedResponse.options = JSON.stringify(parsedResponse.options);
-    parsedResponse.incorrect_explanations = JSON.stringify(parsedResponse.incorrect_explanations);
-    parsedResponse.key_terms = JSON.stringify(parsedResponse.key_terms || []);
+        const { rows } = await pool.query(
+            'INSERT INTO questions (question_text, options, correct_answer, explanation, topic_id, embedding, importance, difficulty, incorrect_explanations, youtube_keywords, youtube_link, short_youtube_video, example, docs_url, key_terms, subtopic_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING *',
+            [
+                question.question_text,
+                JSON.stringify(question.options),
+                question.correct_answer,
+                question.explanation,
+                topicId,
+                question.embedding,
+                question.importance,
+                question.difficulty,
+                JSON.stringify(question.incorrect_explanations),
+                question.youtube_keywords,
+                youtubeVideo?.link || null,
+                shortYoutubeVideo?.link || null,
+                question.example,
+                httpUrl(question.docs_url),
+                JSON.stringify(question.key_terms),
+                subtopic ? subtopic.id : null,
+            ]
+        );
+        stored.push(rows[0]);
+    }
 
-    // Fetch YouTube videos
-    const youtubeVideo = await fetchTopYouTubeVideo(parsedResponse.youtube_keywords);
-    const shortYoutubeVideo = await fetchTopYouTubeVideoShort(parsedResponse.youtube_keywords);
-
-    parsedResponse.youtube_link = youtubeVideo?.link || null;
-    parsedResponse.short_youtube_video = shortYoutubeVideo?.link || null;
-
-    // Insert into database
-    const insertResult = await pool.query(
-        'INSERT INTO questions (question_text, options, correct_answer, explanation, topic_id, embedding, importance, difficulty, incorrect_explanations, youtube_keywords, youtube_link, short_youtube_video, example, docs_url, key_terms, subtopic_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING *',
-        [
-            parsedResponse.question_text,
-            parsedResponse.options,
-            parsedResponse.correct_answer,
-            parsedResponse.explanation,
-            parsedResponse.topic_id,
-            parsedResponse.embedding,
-            parsedResponse.importance,
-            parsedResponse.difficulty,
-            parsedResponse.incorrect_explanations,
-            parsedResponse.youtube_keywords,
-            parsedResponse.youtube_link,
-            parsedResponse.short_youtube_video,
-            parsedResponse.example,
-            parsedResponse.docs_url || null,
-            parsedResponse.key_terms,
-            subtopic ? subtopic.id : null,
-        ]
-    );
-
-    return insertResult.rows[0];
+    return stored;
     } finally {
         if (claimedUsageId !== null) {
             pool.query(
@@ -229,6 +222,13 @@ async function generateQuestion(pool, topicId, { source = null } = {}) {
                 'INSERT INTO ai_usage (user_id, endpoint, duration_ms) VALUES (NULL, $1, $2)',
                 [source, Date.now() - startTime]
             ).catch(err => console.error('[generateQuestion] ai_usage insert failed:', err));
+        }
+        // Not a call: it says that a scheduled call stored something (./aiJobHealth.js).
+        if (source && stored.length > 0) {
+            pool.query(
+                'INSERT INTO ai_usage (user_id, endpoint, duration_ms) VALUES (NULL, $1, $2)',
+                [STORED_ENDPOINT, Date.now() - startTime]
+            ).catch(err => console.error('[generateQuestion] stored-question record failed:', err));
         }
     }
 }

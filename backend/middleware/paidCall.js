@@ -1,4 +1,4 @@
-// Marks that a request has started a paid external call (an OpenAI model or embedding
+// Marks that a request has started a paid external call (a model or embedding
 // call). A route calls markPaidCallStarted(res) immediately before its first one.
 //
 // Once it is set, the request keeps its rate-limit hit (chargeUnlessFailed) and its

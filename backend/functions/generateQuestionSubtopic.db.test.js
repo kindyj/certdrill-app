@@ -7,24 +7,23 @@ const { databaseTestsSkipped, withRolledBackTransaction } = require('./testDatab
 // lookups are replaced before generateQuestion is loaded, because it binds them
 // at require time; every test asserts on what the fake model was asked.
 
+const { installFakeClaude, response } = require('./claudeSdk.testutil');
+
 const prompts = [];
 const logged = [];
 let modelScript = [];
 let vectors = {};
 
+const claude = installFakeClaude();
+claude.reply = async ({ prompt }) => {
+    prompts.push(prompt);
+    if (modelScript.length === 0) throw new Error('the model was asked for more candidates than the test scripted');
+    return response({ questions: [modelScript.shift()] });
+};
+
+// OpenAI still makes the embeddings.
 class FakeOpenAI {
     constructor() {
-        this.responses = {
-            create: async (body) => {
-                prompts.push(body.input[0].content[0].text);
-                if (modelScript.length === 0) throw new Error('the model was asked for more candidates than the test scripted');
-                return {
-                    model: 'fake',
-                    usage: {},
-                    output: [{ role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(modelScript.shift()) }] }],
-                };
-            },
-        };
         this.embeddings = {
             create: async ({ input }) => ({
                 data: input.map((text) => {
@@ -127,7 +126,7 @@ async function withFixture(fn) {
 
 test('the question is generated for the linked subtopic with the fewest live questions, and stored with it', { skip }, () => withFixture(async (pool) => {
     modelScript = [candidate('something new', 'new answer')];
-    const row = await generateQuestion(pool, A);
+    const [row] = await generateQuestion(pool, A);
 
     assert.equal(row.subtopic_id, S2);
     assert.equal(row.topic_id, A);
@@ -152,7 +151,7 @@ test("a candidate that repeats the topic's own untagged question is rejected", {
 test('equally empty subtopics: the one with the lower id is chosen', { skip }, () => withFixture(async (pool) => {
     await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id = 900001');
     modelScript = [candidate('something new', 'new answer')];
-    const row = await generateQuestion(pool, A);
+    const [row] = await generateQuestion(pool, A);
     assert.equal(row.subtopic_id, S1, 'S1 and S2 each have one live question');
 }));
 
@@ -171,7 +170,7 @@ test('withdrawn questions do not count: a subtopic whose live questions are fewe
     await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id IN (900001, 900002, 900004)');
     await pool.query('INSERT INTO questions (question_text, options, correct_answer, topic_id, subtopic_id) VALUES ($1, $2, $3, $4, $5)', ['s2 newer', '[]', 'x', B, S2]);
     modelScript = [candidate('something new', 'new answer')];
-    const row = await generateQuestion(pool, A);
+    const [row] = await generateQuestion(pool, A);
 
     assert.equal(row.subtopic_id, S1, 'S1 has no live question left; S2 has one');
 }));
@@ -180,7 +179,7 @@ test('a link that is at its cap is passed over, even when it is the emptiest', {
     await pool.query('INSERT INTO questions (question_text, options, correct_answer, topic_id, subtopic_id) VALUES ($1, $2, $3, $4, $5)', ['s2 newer', '[]', 'x', B, S2]);
     await pool.query('INSERT INTO questions (question_text, options, correct_answer, topic_id, subtopic_id) VALUES ($1, $2, $3, $4, $5)', ['s2 newest', '[]', 'x', B, S2]);
     modelScript = [candidate('something new', 'new answer')];
-    const row = await generateQuestion(pool, A);
+    const [row] = await generateQuestion(pool, A);
 
     assert.equal(row.subtopic_id, S1, 'S3 has one question and a cap of 1; S1 has two; S2 has three');
 }));
@@ -188,20 +187,20 @@ test('a link that is at its cap is passed over, even when it is the emptiest', {
 test('when every linked subtopic is at its cap the question is generated for the topic alone', { skip }, () => withFixture(async (pool) => {
     await pool.query('UPDATE topic_subtopics SET max_questions = 1 WHERE topic_id = $1', [A]);
     modelScript = [candidate('something new', 'new answer')];
-    const row = await generateQuestion(pool, A);
+    const [row] = await generateQuestion(pool, A);
 
     assert.equal(row.subtopic_id, null);
-    assert.doesNotMatch(prompts[0], /The question must be about this part of the topic/);
+    assert.doesNotMatch(prompts[0], /be about this part of the topic/);
 }));
 
 test('a topic with no linked subtopic is checked against its own questions and stored untagged', { skip }, () => withFixture(async (pool) => {
     modelScript = [candidate('a repeat', 'c answer')];
     await assert.rejects(() => generateQuestion(pool, C), /too_similar/);
     assert.match(prompts[0], /- Question: c own/);
-    assert.doesNotMatch(prompts[0], /The question must be about this part of the topic|s2 from B/);
+    assert.doesNotMatch(prompts[0], /be about this part of the topic|s2 from B/);
 
     modelScript = [candidate('something new', 'new answer')];
-    const row = await generateQuestion(pool, C);
+    const [row] = await generateQuestion(pool, C);
     assert.equal(row.subtopic_id, null);
 }));
 
@@ -209,6 +208,6 @@ test("a topic that only shares a subtopic is not checked against another topic's
     // 'a repeat' with 'c answer' would repeat topic C's own question; topic B has nothing to do with it.
     vectors['c answer'] = at(60);
     modelScript = [candidate('a repeat', 'c answer')];
-    const row = await generateQuestion(pool, B);
+    const [row] = await generateQuestion(pool, B);
     assert.equal(row.subtopic_id, S2);
 }));

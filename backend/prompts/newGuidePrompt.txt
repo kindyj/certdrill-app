@@ -35,7 +35,7 @@ Structure (wrap everything in one <div>, nothing outside it):
    1–2 sentences: what was practised and how it maps to the {{domainName}} exam topic.
 
 Output rules:
-- Return only the <div> — no code fences, no triple backticks, no text before or after the div.
+- Return the guide in "html": only the <div> — no code fences, no triple backticks, no text before or after the div.
 - Use semantic HTML: <h2>, <h3>, <p>, <ul>, <ol>, <li>, <pre>, <code>.
 - Use class attributes (e.g. class="lab-cost-warning") instead of inline styles.
 - Keep the guide concise — thorough but not padded.

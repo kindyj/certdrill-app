@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { useRoles } from './context/RolesContext';
+import { isLimited } from './api/subscription';
+import { useStripeRedirect } from './hooks/useStripeRedirect';
 import InstallAppItem from './components/InstallAppItem';
 import './NavBar.css';
 
@@ -66,7 +68,11 @@ function NavBarThing() {
         setScale(next);
     };
 
-    const { isAdmin } = useRoles();
+    const { isAdmin, paywall, plan } = useRoles();
+    const { pending, error: manageError, clearError, manage } = useStripeRedirect();
+    const canUpgrade = isAuthenticated && isLimited(paywall) && plan === 'free';
+    const canManage = isAuthenticated && paywall?.enabled === true && plan === 'subscribed';
+    const manageLabel = pending ? 'Opening…' : 'Manage subscription';
 
     const handleLogout = () => {
         instance.logoutRedirect();
@@ -114,6 +120,18 @@ function NavBarThing() {
                             </Link>
                         </li>
                     ))}
+                    {canManage && (
+                        <li className="navbar-manage-item">
+                            <button
+                                type="button"
+                                className="navbar-link navbar-manage-btn"
+                                onClick={() => { setMenuOpen(false); manage(); }}
+                                disabled={pending !== null}
+                            >
+                                {manageLabel}
+                            </button>
+                        </li>
+                    )}
                     <InstallAppItem onSelect={() => setMenuOpen(false)} />
                 </ul>
 
@@ -161,6 +179,24 @@ function NavBarThing() {
                             >
                                 Feedback
                             </button>
+                            {canUpgrade && (
+                                <Link
+                                    to="/pricing"
+                                    className={`navbar-link navbar-link-upgrade${isActive('/pricing') ? ' active' : ''}`}
+                                >
+                                    Upgrade
+                                </Link>
+                            )}
+                            {canManage && (
+                                <button
+                                    type="button"
+                                    className="navbar-link navbar-manage-btn navbar-manage-btn--bar"
+                                    onClick={manage}
+                                    disabled={pending !== null}
+                                >
+                                    {manageLabel}
+                                </button>
+                            )}
                             <Link
                                 to="/profile"
                                 className={`navbar-link${isActive('/profile') ? ' active' : ''}`}
@@ -175,6 +211,12 @@ function NavBarThing() {
                 </div>
 
             </div>
+            {manageError && (
+                <div className="navbar-message">
+                    <p role="alert">{manageError}</p>
+                    <button type="button" onClick={clearError} aria-label="Dismiss message">✕</button>
+                </div>
+            )}
         </nav>
     );
 }

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 // string "false" as paused, so setting it to false to RESUME would leave
 // generation off forever with nothing in the logs to say why. The mirrored trap
 // is a permissive parse that treats "flase" as "not paused" and quietly resumes
-// paid OpenAI calls. Both directions are asserted below.
+// paid AI calls. Both directions are asserted below.
 
 const { isGenerationPaused, GenerationPausedError, PAUSE_ENV } = require('./generationPause');
 

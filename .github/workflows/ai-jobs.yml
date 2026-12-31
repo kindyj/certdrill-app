@@ -1,0 +1,39 @@
+# Asks the live app once a day whether its scheduled AI jobs still work, from outside it.
+#
+# GET /health/ai answers 503 when no scheduled question has been stored, or no question
+# reviewed, for 60 hours (backend/functions/aiJobHealth.js). This run then fails, and
+# GitHub emails the person who last changed the schedule below. It needs no secret.
+#
+# 13:00 UTC is after the night's jobs (generation from 00:00, review from 03:00).
+name: AI jobs
+
+on:
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ai-jobs:
+    name: ai-jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ask the app
+        env:
+          HEALTH_URL: https://certdrill-api.azurewebsites.net/health/ai
+        run: |
+          # The app may be asleep, so give the first answer time and try again on a
+          # connection error. A 503 is an answer, checked twice in case of a bad reading.
+          for attempt in 1 2; do
+            code=$(curl -sS --max-time 120 --retry 3 --retry-delay 20 --retry-connrefused \
+                     -o health.json -w '%{http_code}' "$HEALTH_URL" || true)
+            echo "attempt $attempt: HTTP $code"
+            cat health.json 2>/dev/null || true
+            echo
+            [ "$code" = "200" ] && exit 0
+            sleep 90
+          done
+          echo "::error::The scheduled AI jobs need attention (HTTP $code). See the answer above."
+          exit 1

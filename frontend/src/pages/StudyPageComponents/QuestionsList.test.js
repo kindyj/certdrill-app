@@ -8,6 +8,9 @@ const mockAuthFetch = jest.fn();
 jest.mock('../../hooks/useAuthFetch', () => ({
   useAuthFetch: () => ({ authFetch: mockAuthFetch }),
 }));
+jest.mock('react-router', () => ({
+  Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
+}));
 const mockUseRoles = jest.fn();
 jest.mock('../../context/RolesContext', () => ({
   useRoles: () => mockUseRoles(),

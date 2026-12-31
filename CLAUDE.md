@@ -36,6 +36,7 @@ git config core.hooksPath .githooks   # once per clone: pre-push (blocks master)
 
 A pull request merges when four required checks are green: **`secret-scan`, `backend`, `frontend`, `schema-drift`**, the four jobs in `.github/workflows/ci.yml`.
 
+- **Actions in `.github/workflows/` are pinned to full commit SHAs with the version in a trailing comment, and the CI database image is pinned by digest;** Dependabot (`.github/dependabot.yml`) proposes the action bumps, not the image digest's.
 - **Adding a job to `ci.yml` does not make it required.** The contexts list in branch protection does.
 - **Strict means up to date with `master`.** After any merge, every other open pull request must be updated (`gh pr update-branch N`) and pass again, so a stack merges one at a time.
 - **`schema-drift` fails a branch whose `backend/migrations/` is ahead of production.** It reads `GET /ready` on the live app, needs no secret, and fails closed when it cannot read the answer. It blocks every pull request while any migration is unapplied.
@@ -54,8 +55,12 @@ A pull request merges when four required checks are green: **`secret-scan`, `bac
 
 ### AI
 
-- **Question generation:** `functions/generateQuestion.js`, which holds the only `INSERT INTO questions` in the backend.
-- **Duplicate questions:** `functions/duplicateCheck.js`. A candidate repeats an existing question in its topic when the two question embeddings are at or above 0.80 cosine **and** the two correct answers' embeddings are at or above 0.65; wording alone cannot tell a repeat from a contrasting question. `generateQuestion` shows the model the topic's questions with their answers (`functions/questionPrompt.js`). A scheduled job's repeat is replaced once, with the rejected candidate added to that list, before `too_similar` is thrown; a user's request gets one attempt, because a second model call outlasts the time the Study page waits. Each attempt is a paid model call inside one `generateQuestion` call, so one usage row. Every candidate that came close in wording logs one `duplicate_check` JSON line with both similarities, rejected or not: read those before changing either threshold.
+- **Every Claude call goes through `askClaude` (`functions/claude.js`):** a prompt and a JSON schema in, the parsed object out, with one deadline over retries and continuations, and one `ai_usage` JSON log line (tokens, searches, seconds). It throws `ClaudeCallError` for a timeout, a refusal, a truncated or an unusable answer, so a caller never writes on a missing verdict. OpenAI does the embeddings and comment moderation only.
+- **The model is a setting per caller:** `CLAUDE_MODEL_*`, defaults in `functions/claudeModels.js`. Before changing a default or `QuestionValidityCheck.txt`, run the review over about 30 stored questions and the same questions with a wrong option as the answer: the review withdraws questions, so a stricter model or wording quietly empties the bank.
+- **The web search tool keeps `allowed_callers: ['direct']`.** Through code execution (the tool's default) Haiku lost the results, repeated the search until `max_uses`, and answered from memory.
+- **Tests replace the SDK with `functions/claudeSdk.testutil.js`,** installed before the caller is required, so no test makes a paid call.
+- **Question generation:** `functions/generateQuestion.js`, which holds the only `INSERT INTO questions` in the backend. It returns an array. A scheduled call asks for `SCHEDULED_QUESTIONS_PER_CALL` questions (default 3), never more than the topic is short of; a user's request asks for one. Each is checked on its own against the bank and against the ones accepted before it in the same call, and the rest are stored when one is refused.
+- **Duplicate questions:** `functions/duplicateCheck.js`. A candidate repeats an existing question in its topic when the two question embeddings are at or above 0.80 cosine **and** the two correct answers' embeddings are at or above 0.65; wording alone cannot tell a repeat from a contrasting question. `generateQuestion` shows the model the topic's questions with their answers (`functions/questionPrompt.js`). When every question of a scheduled call is refused, it asks once more, with the rejected candidates added to that list, before `too_similar` is thrown; a user's request gets one attempt, because a second model call outlasts the time the Study page waits. Each attempt is a paid model call inside one `generateQuestion` call, so one usage row. Every candidate that came close in wording logs one `duplicate_check` JSON line with both similarities, rejected or not: read those before changing either threshold.
 - **Grading:** free-text answers are compared with the stored answer by embedding similarity (`functions/similarity.js`, `functions/getEmbeddingsFromOpenAI.js`); the same embeddings stop duplicate questions.
 - **Lab guides:** `routes/newLabGuide.js`. **YouTube links:** `functions/callYoutube.js`.
 - **Every YouTube Data API request goes through `functions/youtubeClient.js`,** an axios instance with a 15-second timeout; plain `axios` has none and waits forever for an upstream that never answers. A new call uses the client too, and `functions/youtubeClient.test.js` shows how to test one against a server that never answers.
@@ -68,12 +73,12 @@ All are registered with `{ timezone: 'UTC' }`.
 
 | Schedule (UTC) | Job | What it does |
 | --- | --- | --- |
-| `0 0 * * *` | `generateTodayQuestion` | one question for a random topic (the homepage's daily question does not depend on it) |
+| `0 0 * * *` | `generateTodayQuestion` | questions for a random topic (the homepage's daily question does not depend on it) |
 | `0 0-21/3` + `30 1-22/3` | `generateDeficitQuestion` | largest deficit first |
 | `10 0-21/3` + `40 1-22/3` | `generateNearCompleteQuestion` | smallest deficit first |
 | `20 0-21/3` + `50 1-22/3` | `generateLowestCountQuestion` | fewest questions first |
 | `0 2 * * *` | `checkVideoRatings` | alerts on low-rated videos |
-| `0 3 * * *` | `validityCheck` | soft-deletes questions scoring ≤89 (sets `deleted_at`) |
+| `0 3 * * *` | `runNightlyValidityChecks` | checks a ninetieth of the bank and soft-deletes questions scoring ≤89 (sets `deleted_at`); a check with no verdict leaves the question alone, and three provider failures in a row end the run |
 | `0 4 * * *` | `validateTopic` | topic URLs and currency |
 | `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
 
@@ -90,9 +95,19 @@ Public, before auth, read by the homepage teaser. Each UTC day it serves one liv
 - **A question added during the day does not displace the pick.** After a restart it does if it ranks first for the date, 1 chance in N+1 per added question for a bank of N. No column reliably records when a question was created, so the ranking cannot leave out the day's additions. Two processes that rank at different times can differ for the same reason.
 - **The date comes from the app's clock** (`toISOString`), so tests set it with node:test's Date mock: `routes/dailyQuestion.db.test.js`.
 
+### Whether the scheduled AI jobs still work: `GET /health/ai`
+
+Public. 503 when no scheduled call has stored a question, or no nightly run has given a verdict, for 60 hours (`functions/aiJobHealth.js`), or when that cannot be read. `.github/workflows/ai-jobs.yml` asks once a day and fails on it, and GitHub emails that failure. `/health` carries the same states and stays 200.
+
+- **It is read from what the jobs leave in the database,** never from memory or from the fact that a job ran: every call can fail while the crons fire on time.
+- **Each job records its own result as one `ai_usage` row:** `question_stored` for a scheduled call that stored something, `question_reviewed` for a nightly run that gave a verdict. They are not calls: leave them out of any count of calls, and out of `SCHEDULED_SOURCES`.
+- **`questions.last_validated` does not show that the review works:** it defaults to the time a question was added, and the admin's check stamps it too.
+- **A pause, or a cap of 0, is not a stop.** After one longer than 60 hours, 503 until the next stored question.
+- **GitHub switches a scheduled workflow off after 60 days without activity in the repository,** and says so by email.
+
 ### Pausing question generation: `QUESTION_GENERATION_PAUSED`
 
-One environment variable stops every path that creates a question. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused|running`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
+One environment variable stops every path that creates a question. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
 
 - **The choke point in `generateQuestion.js` sits above the function's `try`.** Its `finally` records AI usage, so a guard inside the `try` would log spend for a paused tick.
 - **Each generation cron checks the pause above its `isRunning` latch.** Below it, a paused tick leaves the latch set and later runs never start.
@@ -107,7 +122,7 @@ How many generation calls the four scheduled jobs may make per UTC day, all toge
 
 - **Unset or empty means no cap. A whole number is the cap; `0` stops the scheduled jobs. Any other set value is treated as `0` with a warning,** never as no cap. An absent variable is handled before any `String()` call (`scheduledGenerationCap.test.js` holds the line).
 - **It covers the scheduled jobs only.** A user's Generate request passes no scheduled `source`, so the cap never sees it; its limiter and `checkQuota` bound it.
-- **The count is today's `ai_usage` rows whose endpoint is a scheduled `source`** (`SCHEDULED_SOURCES`). Each scheduled call writes exactly one, so a call that creates nothing still uses its slot, and a question soft-deleted later still counts. The `questions` table records no creation time or origin, which is why the count reads `ai_usage`. A new scheduled job must be added to `SCHEDULED_SOURCES`.
+- **The count is today's `ai_usage` rows whose endpoint is a scheduled `source`** (`SCHEDULED_SOURCES`). Each scheduled call writes exactly one, whatever number of questions it stores, so the cap counts calls and a call that creates nothing still uses its slot, and a question soft-deleted later still counts. The `questions` table records no creation time or origin, which is why the count reads `ai_usage`. A new scheduled job must be added to `SCHEDULED_SOURCES`.
 - **The day is midnight UTC by the database clock,** the same clock as `ai_usage.created_at`.
 - **Each job checks the cap after the pause and above its `isRunning` latch,** for the same reason as the pause guard.
 - **`generateQuestion` claims the slot above its `try`.** In one transaction holding an advisory lock, it counts and inserts the call's `ai_usage` row, and the `finally` then only fills in the duration. The lock is what stops two jobs that fire together (the daily job and the deficit job both run at 00:00) from both taking the last slot; the job's own check is only an early exit. A refused call throws `ScheduledCapReachedError`, which each job logs as a skip. The transaction sets `lock_timeout = '10s'`; a lock wait that times out is rolled back and thrown as `ScheduledSlotBusyError` (a kind of `ScheduledCapReachedError`), which each job skips with a `console.warn` through `logScheduledSkip`.
@@ -115,7 +130,7 @@ How many generation calls the four scheduled jobs may make per UTC day, all toge
 
 ### Soft-deleted questions
 
-`validityCheck` (and the admin check-validity route, which has its own copy of the logic) sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. It never touches `user_answers`.
+`validityCheck` and the admin check-validity route both ask `functions/reviewQuestion.js`. On a failing score each sets `questions.deleted_at` and keeps the original text in a `question_validity` feedback row. Neither touches `user_answers`.
 
 - **Every read that serves or counts questions filters on `deleted_at IS NULL`:** the study loop, the generation crons and their admin report (in the `LEFT JOIN … ON` clause, so a topic with no live questions still appears), dedup, the daily question, the admin lists, and `validityCheck`'s own candidate query.
 - **`routes/profile.js` and the admin activity feed deliberately do not filter,** so a user's history and streak are unchanged when a question is withdrawn. Do not add the filter there.
@@ -141,13 +156,17 @@ How many questions the real exam asks on the topic. The bank targets twice that.
 
 ### Rate limiting
 
-Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimiters.js`, feedback in `middleware/feedbackLimiter.js`; `middleware/checkQuota.js` adds a daily count per user on the generation routes.
+Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimiters.js`, feedback in `middleware/feedbackLimiter.js`, checkout and portal in `middleware/stripeLimiters.js`; `middleware/checkQuota.js` adds a daily count per user on the generation routes.
 
 - **A limiter lives in `middleware/`, never inline in `server.js`.** `server.js` listens on require, so nothing defined in it can be imported by a test, and express-rate-limit reports a bad configuration with `console.error` and keeps serving.
 - **A limiter is proven only by a test that receives a 429** (`aiLimiters.test.js`, `feedbackLimiter.test.js`). "The server booted" proves nothing.
 - **Test the wiring too:** lift the literal mount line out of `server.js` at run time and run it against `app.listen(0)`, so removing the limiter from `server.js` fails the test. Run the negative half and confirm it fails.
-- **The two admin limiters are plain `rateLimit()` and keep every admitted hit,** because their paid call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
-- **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
+- **The two admin limiters and the two Stripe ones are plain `rateLimit()` and keep every admitted hit,** because their outside call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
+- **`checkQuota` counts and records a use in one transaction on its own client,** holding a per-user advisory lock (`pg_advisory_xact_lock(4129, users.id)`) from before the count to the commit. The lock is its own statement before the count, because a statement's snapshot is taken when it starts. Run nothing slow and take no second connection while it is held. An admin has no limit, so an admin's use is a plain insert.
+- **A lock wait ends after `lock_timeout` (2 s) and is answered 503 with `code: 'quota_busy'`,** with nothing recorded. A waiting request holds one of the app pool's connections, so keep this below the pool's `connectionTimeoutMillis`.
+- **Each kind of advisory lock has its own first key:** 4127 the scheduled cap, 4128 the Stripe webhook, 4129 the daily quota, 4131 the free question limit. A new one takes an unused number and is added here.
+- **Tests for the quota transaction:** `middleware/checkQuota.db.test.js` on PostgreSQL, and `checkQuota.test.js` on a fake pool that models the lock. A fake pool behind `checkQuota` in any other test needs a `connect`: use `quotaConnect` from `middleware/quotaClient.testutil.js`.
+- **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route. `checkoutLimiter` and `portalLimiter` are inline on their routes too.
 
 ### Subscriptions: Stripe's webhook and `isSubscribed`
 
@@ -163,12 +182,52 @@ Stripe tells the app about subscriptions through `POST /api/stripe/webhook` (`ro
 - **`stripe_subscriptions` has one row per Stripe subscription,** not per user, and its `user_id` foreign key is `ON DELETE RESTRICT`: a user who holds a subscription row cannot be deleted. `current_period_end` is the latest of the subscription's items (the API versions used here carry the period on items). `cancel_at` is stored as well as `cancel_at_period_end`, because a cancellation in flexible billing mode sets only `cancel_at`.
 - **The client pins the API version the installed SDK was built for** (`STRIPE_API_VERSION`); `functions/stripeClient.test.js` fails when an SDK upgrade changes it, so the fields read are checked against Stripe's changelog before the pin moves.
 - **Tests replace the SDK with `routes/stripeWebhook.testutil.js`'s stand-in,** installed before the router is required; it keeps the SDK's own signature helpers. The SQL is tested in `routes/stripeWebhook.db.test.js`, including three tests that commit rows to get real concurrent connections: two events for one subscription, a lock wait that times out, and a burst of events whose fetch is slow while the app's pool is queried.
+- **`POST /api/stripe/checkout` and `POST /api/stripe/portal` (`routes/stripeBilling.js`) answer `{ url }`, and the browser navigates there.** A created session is not a subscription; only the webhook records one. Settings: `STRIPE_SECRET_KEY`, `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_ANNUAL` and `FRONTEND_URL`, read on every call; a missing one answers 503. The route file lists every other answer.
+- **What a session holds comes from the token and the server's settings, never from the request.** The body only names a plan. The user reference goes in both `subscription_data.metadata.user_id` and `client_reference_id`, because the webhook matches by the first and checks the second against it. Subscriptions are created only through this route.
+- **The checkout uses Managed Payments (Stripe is the merchant of record), which refuses the session parameters it controls itself,** such as `automatic_tax`, `payment_method_types` and `invoice_creation`. Check [Stripe's list](https://docs.stripe.com/payments/managed-payments/update-checkout) before adding a parameter to `functions/stripeCheckout.js`; the tests replace Stripe and would not notice.
+- **A checkout attempt is identical parameters within one 5-minute clock window,** and its idempotency key is a hash of the two, so a retry gets the session already created. Stripe repeats a key's first answer, a stored 500 or a finished session included, so keep the window short.
+- **Each checkout makes a new Stripe customer,** so a user who subscribed again has several. `stripeCustomerOf` picks the one whose subscription is in an entitled status (`ENTITLED_STATUSES`, as `isSubscribed` uses), then one that has not ended, then the latest period.
+- **Both routes are limited per user with plain `rateLimit()` (`middleware/stripeLimiters.js`), applied inline on each route in `routes/stripeBilling.js`,** so every admitted request counts and the limit bounds the calls to Stripe. Each has its own bucket, so a used-up checkout never blocks the portal, where a subscription is cancelled.
+
+### Pricing, upgrade and subscription screens (frontend)
+
+- **`frontend/src/api/subscription.js` is the only file that knows the paywall's API:** field names, statuses, error codes and the message for each. Prices and the fallback limit are in `src/constants/pricing.js`; the limit shown to a signed-in user comes from `/api/me`.
+- **Nothing shows unless `paywall.enabled` is `true`** in `GET /api/me`. A missing field means off, and `null` means the lookup failed. With it off, the navigation and Study must look and behave as if these screens did not exist, and `/pricing` and `/subscription/*` go to the home page. A failed lookup hides everything too, except the success page, which stays: it must not hide the result of a payment.
+- **A signed-out visitor cannot read `/api/me`, so `/pricing` reads `paywall: 'on' | 'off'` from the public `GET /health`.** A response without that field, or none within 5 seconds, counts as off.
+- **Check a question route's response with `readDailyLimit(res)` before treating it as failed.** 402 is the daily limit and shows `UpgradePrompt`, not an error.
+- **For a user with a limit, Study fetches nothing ahead and shows every question of a list before asking for another,** because the server counts a question when it sends it. An unlimited user keeps the prefetch.
+- **A limited user's question list is cut to the day's allowance and can hold questions already sent today,** which the server sends again without counting. Show no topic total or readiness figure from it, and never count a question already shown as one left today.
+- **Offer Generate to a limited user only while `isAllowanceSpent(paywall)` is false:** the call is paid, and the question it makes could not be sent.
+- **Never treat arriving at `/subscription/success` as payment.** Only `plan: 'subscribed'` from `/api/me` confirms it.
+- **Open a Stripe page only through `useStripeRedirect`,** which navigates on a 200 with an https `url` and otherwise returns a message. There is no Stripe SDK in the frontend.
+
+### The free daily question limit: `PAYWALL_ENABLED`
+
+While it is on, a free user is served 5 different questions per UTC day (`functions/freeQuestionLimit.js`). Off by default, and read at call time; only `true`/`1`/`yes`/`on` switches it on (`functions/paywallSwitch.js`). While it is off nothing is limited, counted or written. `GET /health` reports `paywall: on|off`, `GET /api/me` carries `paywall`, and a `[startup]` log line states it.
+
+- **A route that sends a signed-in user a question with its answer goes through `topicQuestions` or `randomQuestions` in `routes/questions.js`,** or claims with `claimServes` itself and sends only the ids in `servedIds`. The public daily question is not counted.
+- **Every question in a list counts when the list is sent,** because each carries its answer. Opening a topic with five or more questions therefore uses the whole day's limit.
+- **A question already served that UTC day is served again without counting again,** so a reload returns the same questions. A request for a limited user gets those plus as many new ones, in study order, as the day has room for.
+- **402 `{ error: 'daily_limit_reached', limit, served, resetsAt }` is answered only when the limit is reached and nothing the route could send was served today;** otherwise 200 with the trimmed list. The user's Generate route answers the same 402 before its paid call when nothing is left today.
+- **`claimServes` counts and inserts in one transaction under a per-user advisory lock** (first key 4131). The lock is its own statement, before the count. A lock wait ends after 2 s and the route answers 500.
+- **No limit for `admin` and `beta_tester` (`user_roles`) and for `isSubscribed`.** If that lookup fails, the route answers 500: neither a 402 to someone who may be paying nor an unlimited list.
+- **`daily_question_serves` has one row per user, UTC date and question.** `question_id` has no foreign key on purpose: deleting a question leaves the day's count alone.
+- **`paywall` in `GET /api/me` is for display,** and is `null` when only its lookup fails, like `plan`.
+- **Tests:** `routes/freeQuestionLimit.db.test.js`. Its `setDatabaseClock` puts a `now()` of its own ahead of the built-in on the `search_path`, which is how a test sets the database clock for SQL that calls `NOW()`.
 
 ### Feedback is also the admin alert queue
 
 Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every other `type` (`question_flag`, `question_validity`, `video_rating`, `topic_validation`, `new_topic`) is written by the server and never through that route, which is why the route accepts only the three user types.
 
 **Any handler that calls a string method on a request field checks it with `typeof` first, before the `try`.**
+
+### Request paths
+
+A request whose path has an empty segment (two slashes in a row anywhere in it, the query string excluded) is answered 404 `{ error: 'Not found.' }` by `middleware/refuseEmptyPathSegment.js`.
+
+- **It is the first thing `server.js` registers;** nothing is mounted above it. `middleware/refuseEmptyPathSegment.test.js` runs `server.js`'s own text and holds that.
+- **One trailing slash and an encoded slash (`%2F`) are not empty segments** and are left to Express.
+- **A client never builds a URL with an empty segment:** check that an id or name is set before putting it in a path.
 
 ### Errors in route handlers
 

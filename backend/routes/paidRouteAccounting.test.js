@@ -5,6 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { installFakeClaude, response } = require('../functions/claudeSdk.testutil');
 
 // The real paid routes, mounted behind the literal limiter + checkQuota lines from
 // server.js, with every paid external call stubbed. Pins which answers spend a rate-limit
@@ -15,7 +16,6 @@ const express = require('express');
 // modules at require time. The paid-call counters below are what make that observable
 // (a route using the real module would make no stubbed call, and the counts would be 0).
 
-delete process.env.OPENAI_API_KEY;
 delete process.env.QUESTION_GENERATION_PAUSED;
 
 const paid = { responses: 0, embeddings: 0, questions: 0 };
@@ -24,32 +24,26 @@ const paid = { responses: 0, embeddings: 0, questions: 0 };
 const model = { reply: null, reject: null };
 let embed = async () => [1, 0, 0];
 
-class FakeOpenAI {
-  constructor() {
-    this.responses = {
-      create: async () => {
-        paid.responses++;
-        if (model.reject) throw model.reject;
-        const content = model.reply === null ? [] : [{ type: 'output_text', text: JSON.stringify(model.reply) }];
-        return { model: 'stub', usage: { input_tokens: 1, output_tokens: 1 }, output: [{ role: 'assistant', content }] };
-      },
-    };
-  }
-}
+const claude = installFakeClaude();
+claude.reply = async () => {
+  paid.responses++;
+  if (model.reject) throw model.reject;
+  return model.reply === null ? response(null, { content: [] }) : response(model.reply);
+};
 
 const stub = (request, exports) => {
   const p = require.resolve(request);
   require.cache[p] = { id: p, filename: p, loaded: true, exports };
 };
-stub('openai', Object.assign(FakeOpenAI, { default: FakeOpenAI, OpenAI: FakeOpenAI }));
 stub('../functions/getEmbeddingsFromOpenAI', (text) => embed(text));
 stub('../functions/generateQuestion', async () => {
   paid.questions++;
-  return { question_text: `question ${paid.questions}` };
+  return [{ question_text: `question ${paid.questions}` }];
 });
 
 // MUST come after the stubs.
 const checkQuota = require('../middleware/checkQuota');
+const { quotaConnect } = require('../middleware/quotaClient.testutil');
 const { aiGenerationLimiter, aiLimiter, studyLimiter } = require('../middleware/aiLimiters');
 const newTopic = require('./newTopic');
 const newLabGuide = require('./newLabGuide');
@@ -65,6 +59,7 @@ const userIds = new Map();
 let nextUsageId = 1;
 const rows = (user, endpoint) => usage.filter((u) => u.userId === userIds.get(user) && u.endpoint === endpoint).length;
 
+const storedGuides = [];
 const pool = {
   query: async (text, params) => {
     const sql = text.replace(/\s+/g, ' ').trim();
@@ -101,9 +96,11 @@ const pool = {
     if (/FROM questions q INNER JOIN topics t/i.test(sql)) {
       return { rows: params[0] === 404 ? [] : [{ question_text: 'q', explanation: 'e', lab_guide: null, topic_name: 't', group_name: 'g', domain_name: 'd' }] };
     }
+    if (/^UPDATE questions SET lab_guide/i.test(sql)) { storedGuides.push(params[0]); return { rows: [{ id: 1, lab_guide: params[0] }] }; }
     throw new Error(`fake pool does not understand: ${sql.slice(0, 120)}`);
   },
 };
+pool.connect = quotaConnect(pool.query);
 
 // ---- app, mounted as server.js mounts it ----------------------------------------------------
 const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
@@ -221,7 +218,7 @@ test('topic generation charges a request whose model call rejects', async () => 
     for (let i = 0; i < 3; i++) {
       last = await post('/api/topics/chatgpt', 'topic-model-rejects', { topicName: 'Rejected Topic', groupId: 2, groupName: 'AWS' });
       assert.equal(last.status, 500);
-      assert.deepEqual(last.body, { error: 'OpenAI API error' });
+      assert.deepEqual(last.body, { error: 'AI service error' });
     }
     assert.equal(paid.responses - before, 3, 'the model was called for every request');
     assert.equal(rows('topic-model-rejects', 'topic_generation'), 3, 'one quota row per request');
@@ -310,6 +307,17 @@ test('lab guide generation charges a 500 given after the model call', async () =
   assert.equal(paid.responses - before, 3);
   assert.equal(rows('lab-500', 'lab_guide'), 3);
   assert.equal(last.remaining, String(10 - 3));
+});
+
+test('an empty lab guide is a 500, and is not stored', async () => {
+  model.reply = { html: '  ' };
+  try {
+    const res = await post('/api/labguides/chatgpt', 'lab-empty', { topicAnswer: 'answer', topicId: 1 });
+    assert.equal(res.status, 500);
+    assert.deepEqual(storedGuides, []);
+  } finally {
+    model.reply = null;
+  }
 });
 
 test('lab guide generation charges a request whose model call rejects', async () => {

@@ -1,0 +1,91 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&family=Outfit:wght@300;400;500;600;700&display=swap');
+
+/* The pricing page and the two pages Stripe returns the browser to. */
+.sub-page {
+    min-height: calc(100vh - 62px);
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: 'Outfit', sans-serif;
+}
+
+.sub-inner {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 80px 24px 100px;
+}
+
+.sub-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    color: var(--color-accent);
+    text-transform: uppercase;
+    margin: 0 0 16px;
+}
+
+.sub-title {
+    font-size: clamp(32px, 5vw, 52px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--color-text);
+    margin: 0 0 24px;
+}
+
+.sub-text {
+    font-size: 16px;
+    line-height: 1.7;
+    color: var(--color-text-muted);
+    margin: 0 0 8px;
+}
+
+.sub-text strong {
+    color: var(--color-text);
+    font-weight: 600;
+}
+
+.sub-note {
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--color-text);
+    margin: 20px 0 0;
+    padding: 12px 16px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-md);
+    border-radius: 10px;
+}
+
+.sub-inner .plan-options,
+.sub-inner > .plan-btn { margin-top: 28px; }
+
+.sub-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
+    margin-top: 28px;
+}
+
+.sub-actions .plan-btn {
+    margin-top: 0;
+    text-decoration: none;
+}
+
+.sub-actions .sub-link { color: var(--color-text-muted); font-size: 15px; }
+.sub-actions .sub-link:hover { color: var(--color-text); }
+
+.sub-back { margin-top: 48px; }
+
+.sub-back-link {
+    font-size: 14px;
+    color: var(--color-text-muted);
+    text-decoration: none;
+    transition: color 0.15s;
+}
+
+.sub-back-link:hover { color: var(--color-accent); }
+
+@media (max-width: 480px) {
+    .sub-inner { padding: 40px 18px 88px; }
+}

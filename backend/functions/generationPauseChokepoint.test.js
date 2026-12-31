@@ -24,7 +24,7 @@ const fakePool = () => {
         queries,
         // Answers nothing: if the guard lets a call through, the topics SELECT
         // comes back empty and generateQuestion throws topic_not_found — still
-        // before any paid OpenAI call, so an escaped call is caught, not billed.
+        // before any paid AI call, so an escaped call is caught, not billed.
         query: async (text, params) => {
             queries.push({ text, params });
             return { rows: [] };

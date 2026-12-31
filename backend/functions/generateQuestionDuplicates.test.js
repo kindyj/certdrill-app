@@ -11,24 +11,22 @@ const path = require('path');
 // model was asked, which only this stub records, so a mis-ordered stub fails
 // loudly instead of making real calls.
 
+const { installFakeClaude, response } = require('./claudeSdk.testutil');
+
 const calls = { prompts: [], embeddingInputs: [] };
 let modelScript = [];
 let vectors = {};
 
+const claude = installFakeClaude();
+claude.reply = async ({ prompt }) => {
+    calls.prompts.push(prompt);
+    if (modelScript.length === 0) throw new Error('the model was asked for more candidates than the test scripted');
+    return response({ questions: [modelScript.shift()] });
+};
+
+// OpenAI still makes the embeddings.
 class FakeOpenAI {
     constructor() {
-        this.responses = {
-            create: async (body) => {
-                calls.prompts.push(body.input[0].content[0].text);
-                if (modelScript.length === 0) throw new Error('the model was asked for more candidates than the test scripted');
-                const candidate = modelScript.shift();
-                return {
-                    model: 'fake',
-                    usage: {},
-                    output: [{ role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(candidate) }] }],
-                };
-            },
-        };
         this.embeddings = {
             create: async ({ input }) => {
                 calls.embeddingInputs.push(input);
@@ -134,7 +132,7 @@ test('a scheduled job: a candidate close in wording with the same answer is repl
     modelScript = [candidate('close wording', 'same answer'), candidate('far wording', 'different answer')];
     const pool = createPool();
 
-    const row = await generateQuestion(pool, 1, SCHEDULED);
+    const [row] = await generateQuestion(pool, 1, SCHEDULED);
 
     assert.equal(calls.prompts.length, 2, 'one retry');
     assert.equal(pool.inserted.length, 1);
@@ -167,7 +165,7 @@ test('close wording with a different answer is a different question: stored on t
     modelScript = [candidate('close wording', 'different answer')];
     const pool = createPool();
 
-    const row = await generateQuestion(pool, 1);
+    const [row] = await generateQuestion(pool, 1);
 
     assert.equal(calls.prompts.length, 1);
     assert.equal(row.question_text, 'close wording');
@@ -192,19 +190,19 @@ test('answers are embedded in one call: the candidate first, then each close que
 
 test('just over both thresholds is a repeat', async () => {
     modelScript = [candidate('wording just over', 'answer just over'), candidate('far wording', 'different answer')];
-    const row = await generateQuestion(createPool(), 1, SCHEDULED);
+    const [row] = await generateQuestion(createPool(), 1, SCHEDULED);
     assert.equal(row.question_text, 'far wording');
 });
 
 test('wording just under its threshold is not a repeat, whatever the answer', async () => {
     modelScript = [candidate('wording just under', 'same answer')];
-    const row = await generateQuestion(createPool(), 1);
+    const [row] = await generateQuestion(createPool(), 1);
     assert.equal(row.question_text, 'wording just under');
 });
 
 test('an answer just under its threshold is not a repeat, however close the wording', async () => {
     modelScript = [candidate('close wording', 'answer just under')];
-    const row = await generateQuestion(createPool(), 1);
+    const [row] = await generateQuestion(createPool(), 1);
     assert.equal(row.question_text, 'close wording');
 });
 
@@ -225,7 +223,7 @@ test('a scheduled call that retries still records one usage row', async () => {
     await generateQuestion(pool, 1, { source: 'cron_deficit' });
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(pool.usage.length, 1);
+    assert.equal(pool.usage.filter((u) => u.params[0] === 'cron_deficit').length, 1);
 });
 
 test("a user's request gets one attempt: a repeat is too_similar after a single model call", async () => {
@@ -401,6 +399,7 @@ test('without a subtopic the prompt is the template with its placeholder gone an
     const template = fs.readFileSync(PROMPT_FILE, 'utf8');
     const expected = template
         .split('{{subtopicFocus}}').join('')
+        .split('{{questionCount}}').join('one new multiple-choice question')
         .split('{{topicName}}').join('Topic One')
         .split('{{existingQuestionsText}}').join('(none yet)');
     assert.equal(buildQuestionPrompt(template, 'Topic One', []), expected);
@@ -412,7 +411,7 @@ test('with a subtopic the focus sentence follows the first one on the same line 
     const prompt = buildQuestionPrompt(template, 'Topic One', [], { name: 'Hashing.', description: 'One-way functions' }, focus);
     const [firstLine] = prompt.split(/\r?\n/);
 
-    assert.match(firstLine, /^Generate one new multiple-choice question for topic Topic One\. The question must be about this part of the topic: Hashing\. One-way functions\. Other certifications .* specific to Topic One alone\.$/);
+    assert.match(firstLine, /^Generate one new multiple-choice question for topic Topic One\. Each question must be about this part of the topic: Hashing\. One-way functions\. Other certifications .* specific to Topic One alone\.$/);
     assert.doesNotMatch(prompt, /\{\{\w+\}\}/);
     // The same template with a trailing line break must not push the next line down.
     assert.equal(buildQuestionPrompt(template, 'Topic One', [], { name: 'Hashing.', description: 'One-way functions' }, `${focus}\n`), prompt);
