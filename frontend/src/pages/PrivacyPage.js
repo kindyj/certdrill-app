@@ -21,7 +21,7 @@ function PrivacyPage() {
                     <h2 className="privacy-h2">What data we collect</h2>
 
                     <h3 className="privacy-h3">Account information</h3>
-                    <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. Requests your browser makes to our server while you are signed in carry a sign-in token issued by Microsoft, which may include your account identifier, display name and email address. We store the identifier, your display name and when your account was created. We do not store your email address or your password — Microsoft manages credentials entirely.</p>
+                    <p>When you sign in, authentication is handled by Microsoft Azure Active Directory B2C. Requests your browser makes to our server while you are signed in carry a sign-in token issued by Microsoft, which may include your account identifier, display name and email address. We store the identifier, your display name and when your account was created. We do not store the email address from that token, or your password — Microsoft manages credentials entirely.</p>
                     <p>We also store the name of the time zone your browser reports (for example, America/Chicago), so that the days on your profile, such as your study days and streak, follow your own local day.</p>
 
                     <h3 className="privacy-h3">Study activity</h3>
@@ -52,7 +52,7 @@ function PrivacyPage() {
                     <p>When a daily limit on free questions applies to your account, we store which study questions we send you and on what date, to apply the limit.</p>
 
                     <h3 className="privacy-h3">Subscriptions and payments</h3>
-                    <p>If you subscribe, Stripe and its affiliates process your payments for us. You need to give Stripe your payment details to subscribe. To provide and manage your subscription, we receive from Stripe and store, linked to your account, your Stripe customer and subscription identifiers, the identifier of the price you pay, the subscription status, when the current billing period ends and any cancellation.</p>
+                    <p>If you subscribe, Stripe and its affiliates process your payments for us. You need to give Stripe your payment details to subscribe. To provide and manage your subscription, we receive from Stripe and store, linked to your account, your Stripe customer and subscription identifiers, the identifier of the price you pay, the subscription status, when the current billing period ends and any cancellation. When you pay, Stripe also makes your name, email address, billing address and payment records available to us.</p>
                     <p>On its payment pages, Stripe collects information about your device and your activity, and may use it, and make it available to other Stripe users, to detect and block fraud.</p>
 
                     <h3 className="privacy-h3">Usage data</h3>
