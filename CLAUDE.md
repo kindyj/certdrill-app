@@ -187,6 +187,14 @@ Users post `suggestion`, `bug` or `general` through `POST /api/feedback`. Every 
 
 **Any handler that calls a string method on a request field checks it with `typeof` first, before the `try`.**
 
+### Request paths
+
+A request whose path has an empty segment (two slashes in a row anywhere in it, the query string excluded) is answered 404 `{ error: 'Not found.' }` by `middleware/refuseEmptyPathSegment.js`.
+
+- **It is the first thing `server.js` registers;** nothing is mounted above it. `middleware/refuseEmptyPathSegment.test.js` runs `server.js`'s own text and holds that.
+- **One trailing slash and an encoded slash (`%2F`) are not empty segments** and are left to Express.
+- **A client never builds a URL with an empty segment:** check that an id or name is set before putting it in a path.
+
 ### Errors in route handlers
 
 An error a handler throws or rejects, before or after an `await`, ends in `middleware/errorHandler.js`, the last middleware in `server.js`: it is logged and answered as JSON, and the process keeps serving.
