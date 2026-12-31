@@ -28,6 +28,7 @@ claude.reply = async () => response({
     Question_validity: 95, Explanation: '', Correct_answer: '443', docs_url: '', ...cannedModelJson,
 });
 const validityCheck = require('./validityCheck');
+const { ClaudeCallError } = require('./claude');
 
 const QUESTION_ROW = {
     id: 42,
@@ -166,6 +167,18 @@ test('a refusal is about the question, not the provider', async () => {
     try {
         const pool = makeRecordingPool(QUESTION_ROW);
         assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'no_answer' });
+        assert.deepEqual(writes(pool), []);
+    } finally {
+        claude.reply = answer;
+    }
+});
+
+test('a timeout is a failure of the provider', async () => {
+    const answer = claude.reply;
+    claude.reply = async () => { throw new ClaudeCallError('timeout'); };
+    try {
+        const pool = makeRecordingPool(QUESTION_ROW);
+        assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'failed' });
         assert.deepEqual(writes(pool), []);
     } finally {
         claude.reply = answer;

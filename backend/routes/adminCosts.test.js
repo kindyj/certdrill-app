@@ -83,7 +83,9 @@ test('GET /internal leaves out the rows that record the result of a job: they ar
     const { server, url } = await startServer(pool);
     try {
       const { rows } = await (await fetch(`${url}/api/admin/costs/internal`)).json();
-      assert.deepEqual(rows.map((r) => [r.endpoint, r.requests]), [['cron_daily', 1]]);
+      // Another test file may commit usage rows of its own meanwhile.
+      const inserted = rows.filter((r) => ['cron_daily', STORED_ENDPOINT, REVIEWED_ENDPOINT].includes(r.endpoint));
+      assert.deepEqual(inserted.map((r) => [r.endpoint, r.requests]), [['cron_daily', 1]]);
     } finally {
       server.close();
     }

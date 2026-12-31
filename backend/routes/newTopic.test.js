@@ -199,3 +199,29 @@ test('an absent groupName and domainName are still accepted', async () => {
   assert.equal(res.status, 409);
   assert.equal(res.body.warning, 'exact_match');
 });
+
+// --- what is stored ---
+
+for (const [officialUrl, stored] of [['https://example.com/exam', 'https://example.com/exam'], ['javascript:alert(1)', null], [null, null]]) {
+  test(`a new topic with the address ${officialUrl} is stored with ${stored}`, async () => {
+    const reply = claude.reply;
+    claude.reply = async () => response({ officialName: 'New Topic', officialUrl });
+    const reads = fakePool();
+    let inserted = null;
+    const pool = {
+      query: async (text, params) => {
+        if (/^INSERT INTO topics/.test(text)) { inserted = { text, params }; return { rows: [{ id: 1 }] }; }
+        if (/users|INSERT INTO feedback/.test(text)) return { rows: [{ id: 1 }] };
+        return reads.query(text, params);
+      },
+    };
+    try {
+      const res = await postTopic(pool, { ...VALID, force: true });
+      assert.equal(res.status, 200);
+    } finally {
+      claude.reply = reply;
+    }
+    const columns = inserted.text.match(/\(([^)]+)\)/)[1].split(', ');
+    assert.equal(inserted.params[columns.indexOf('official_url')], stored);
+  });
+}

@@ -59,6 +59,7 @@ const userIds = new Map();
 let nextUsageId = 1;
 const rows = (user, endpoint) => usage.filter((u) => u.userId === userIds.get(user) && u.endpoint === endpoint).length;
 
+const storedGuides = [];
 const pool = {
   query: async (text, params) => {
     const sql = text.replace(/\s+/g, ' ').trim();
@@ -95,6 +96,7 @@ const pool = {
     if (/FROM questions q INNER JOIN topics t/i.test(sql)) {
       return { rows: params[0] === 404 ? [] : [{ question_text: 'q', explanation: 'e', lab_guide: null, topic_name: 't', group_name: 'g', domain_name: 'd' }] };
     }
+    if (/^UPDATE questions SET lab_guide/i.test(sql)) { storedGuides.push(params[0]); return { rows: [{ id: 1, lab_guide: params[0] }] }; }
     throw new Error(`fake pool does not understand: ${sql.slice(0, 120)}`);
   },
 };
@@ -305,6 +307,17 @@ test('lab guide generation charges a 500 given after the model call', async () =
   assert.equal(paid.responses - before, 3);
   assert.equal(rows('lab-500', 'lab_guide'), 3);
   assert.equal(last.remaining, String(10 - 3));
+});
+
+test('an empty lab guide is a 500, and is not stored', async () => {
+  model.reply = { html: '  ' };
+  try {
+    const res = await post('/api/labguides/chatgpt', 'lab-empty', { topicAnswer: 'answer', topicId: 1 });
+    assert.equal(res.status, 500);
+    assert.deepEqual(storedGuides, []);
+  } finally {
+    model.reply = null;
+  }
 });
 
 test('lab guide generation charges a request whose model call rejects', async () => {

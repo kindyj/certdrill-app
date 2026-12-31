@@ -8,7 +8,9 @@ const { REVIEWED_ENDPOINT } = require('./aiJobHealth');
 const run = async (outcomes, total = Object.keys(outcomes).length * 90) => {
     const done = new Set();
     const checked = [];
+    let calls = 0;
     const check = async (_pool, { skip }) => {
+        calls++;
         const id = Object.keys(outcomes).map(Number).find((i) => !done.has(i) && !skip.includes(i));
         if (id === undefined) return null;
         checked.push(id);
@@ -31,7 +33,7 @@ const run = async (outcomes, total = Object.keys(outcomes).length * 90) => {
     } finally {
         Object.assign(console, saved);
     }
-    return { checked, errors, recorded };
+    return { checked, errors, recorded, calls };
 };
 
 test('checks a ninetieth of the bank, rounded up', async () => {
@@ -75,5 +77,7 @@ test('a run without a verdict records nothing', async () => {
 });
 
 test('stops when nothing more is due', async () => {
-    assert.deepEqual((await run({ 1: 'passed' }, 900)).checked, [1]);
+    const { checked, calls } = await run({ 1: 'passed' }, 900);
+    assert.deepEqual(checked, [1]);
+    assert.equal(calls, 2, 'the check that found nothing is the last');
 });
