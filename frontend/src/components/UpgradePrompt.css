@@ -1,0 +1,38 @@
+.upgrade-prompt {
+    max-width: 640px;
+    margin: 32px auto 0;
+}
+
+.upgrade-prompt-title {
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: var(--color-text);
+    margin: 0 0 10px;
+}
+
+/* Focused by script only; it is not a control. */
+.upgrade-prompt-title:focus { outline: none; }
+
+.upgrade-prompt-text {
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--color-text-muted);
+    margin: 0 0 24px;
+}
+
+.upgrade-prompt-more {
+    font-size: 14px;
+    margin: 20px 0 0;
+}
+
+.upgrade-prompt-more a { color: var(--color-text-muted); }
+.upgrade-prompt-more a:hover { color: var(--color-text); }
+
+@media (max-width: 480px) {
+    .upgrade-prompt { margin-top: 12px; }
+
+    /* Room to scroll the last line clear of the floating feedback button. */
+    .upgrade-prompt { padding-bottom: 72px; }
+}

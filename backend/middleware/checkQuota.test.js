@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { once, EventEmitter } = require('node:events');
+const { setTimeout: sleep } = require('node:timers/promises');
 const checkQuota = require('./checkQuota');
 const { aiGenerationLimiter, aiLimiter, studyLimiter } = require('./aiLimiters');
 const { startApp } = require('./closeEarly.testutil');
@@ -15,7 +16,15 @@ const { startApp } = require('./closeEarly.testutil');
 // checkQuota and resolveUser send, and throws on anything else rather than guessing.
 //   admins       OIDs the user_roles query reports as admins
 //   failSettle   the DELETE and UPDATE that checkQuota sends on finish reject
-function fakePool({ admins = [], failSettle = false } = {}) {
+//   latencyMs    how long each statement takes, so that requests sent together interleave
+//   failOn       a statement on a connect() client that matches this regex rejects
+//   lockBusy     another connection holds the lock for longer than any wait
+//
+// A connect() client models what the claim depends on: rows inserted in a transaction are
+// seen by others only after COMMIT, pg_advisory_xact_lock waits for the transaction that
+// holds the same keys to end, and release(err) ends the client's transaction. `clients`
+// lists every client handed out, with how it was released.
+function fakePool({ admins = [], failSettle = false, latencyMs = 0, failOn = null, lockBusy = false } = {}) {
   const usage = [];
   const userIds = new Map();
   const events = new EventEmitter();
@@ -23,8 +32,10 @@ function fakePool({ admins = [], failSettle = false } = {}) {
   let countGate = null;
   let counts = 0;
   let settleAttempts = 0;
-  return {
+  const clients = [];
+  const pool = {
     usage,
+    clients,
     rows: (endpoint) => usage.filter((u) => u.endpoint === endpoint).length,
     counts: () => counts,
     settleAttempts: () => settleAttempts,
@@ -35,6 +46,7 @@ function fakePool({ admins = [], failSettle = false } = {}) {
       return { started: once(events, 'count'), release: () => release() };
     },
     query: async (text, params) => {
+      if (latencyMs) await sleep(latencyMs);
       const sql = text.replace(/\s+/g, ' ').trim();
       if (/FROM user_roles/i.test(sql)) return { rows: admins.includes(params[0]) ? [{ '?column?': 1 }] : [] };
       if (/^INSERT INTO users/i.test(sql)) {
@@ -74,6 +86,65 @@ function fakePool({ admins = [], failSettle = false } = {}) {
       throw new Error(`fake pool does not understand: ${sql}`);
     },
   };
+
+  const locks = new Map(); // lock keys -> the end of the last transaction queued on them
+  pool.connect = async () => {
+    let txn = null; // { inserted, lockTimeout, end }
+    const endTransaction = () => { txn?.end?.(); txn = null; };
+    const run = async (sql, params) => {
+      if (failOn?.test(sql)) throw new Error('induced failure');
+      if (sql === 'BEGIN') { txn = { inserted: [] }; return { rows: [] }; }
+      if (!txn) throw new Error(`fake pool: outside a transaction: ${sql}`);
+      if (sql === 'COMMIT') { usage.push(...txn.inserted); endTransaction(); return { rows: [] }; }
+      if (sql === 'ROLLBACK') { endTransaction(); return { rows: [] }; }
+      if (/^SET LOCAL lock_timeout = '\d+s'$/.test(sql)) { txn.lockTimeout = true; return { rows: [] }; }
+      if (sql === 'SELECT pg_advisory_xact_lock($1, $2)') {
+        if (lockBusy) {
+          if (!txn.lockTimeout) throw new Error('fake pool: would wait forever on the lock');
+          throw Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' });
+        }
+        const previous = locks.get(params.join());
+        const { inserted } = txn;
+        locks.set(params.join(), new Promise((resolve) => { txn = { inserted, end: resolve }; }));
+        await previous;
+        return { rows: [] };
+      }
+      if (/^INSERT INTO ai_usage/i.test(sql)) {
+        const row = { id: nextId++, userId: params[0], endpoint: params[1], durationMs: null };
+        txn.inserted.push(row);
+        return { rows: [{ id: row.id }] };
+      }
+      return pool.query(sql, params);
+    };
+    const client = Object.assign(new EventEmitter(), {
+      released: false,
+      query: async (text, params) => {
+        if (latencyMs) await sleep(latencyMs);
+        return run(text.replace(/\s+/g, ' ').trim(), params);
+      },
+      release: (err) => {
+        assert.equal(client.released, false, 'a client is released once');
+        client.released = true;
+        client.releasedWith = err;
+        client.listenersAtRelease = client.listenerCount('error');
+        endTransaction();
+      },
+    });
+    clients.push(client);
+    return client;
+  };
+  return pool;
+}
+
+// Every client was returned, with its error listener removed; `discarded` of them were
+// returned with an error, which makes the pool close the connection.
+function assertClientsReturned(pool, { count, discarded = 0 }) {
+  assert.equal(pool.clients.length, count, 'clients checked out');
+  for (const client of pool.clients) {
+    assert.equal(client.released, true, 'released');
+    assert.equal(client.listenersAtRelease, 0, 'its error listener was removed first');
+  }
+  assert.equal(pool.clients.filter((c) => c.releasedWith).length, discarded, 'clients discarded');
 }
 
 const LIMIT = 10;
@@ -244,6 +315,80 @@ test('checkQuota records a usage row for every admin request and does not apply 
     assert.equal(pool.rows('lab_guide'), LIMIT + 1, 'one usage row per request');
     assert.equal(pool.counts(), 0, 'the daily count is not queried for an admin');
   } finally { await app.close(); }
+});
+
+test('checkQuota admits one of several requests that arrive together with one use left', async () => {
+  const pool = fakePool({ latencyMs: 5 });
+  const app = await quotaApp(pool);
+  try {
+    for (let i = 0; i < LIMIT - 1; i++) assert.equal((await app.send({ user: 'together' })).status, 200);
+    const answers = await Promise.all(Array.from({ length: 10 }, () => app.send({ user: 'together' })));
+    assert.deepEqual(answers.map((a) => a.status).sort(), [200, ...Array(9).fill(429)]);
+    assert.equal(pool.rows('lab_guide'), LIMIT);
+    assertClientsReturned(pool, { count: LIMIT - 1 + 10 });
+  } finally { await app.close(); }
+});
+
+test('checkQuota answers 503 when the lock wait times out, records nothing and keeps the connection', async () => {
+  const pool = fakePool({ lockBusy: true });
+  const app = await quotaApp(pool);
+  const warned = [];
+  const realConsoleWarn = console.warn;
+  console.warn = (...args) => { warned.push(args.join(' ')); };
+  try {
+    const answer = await app.send({ user: 'busy' });
+    assert.equal(answer.status, 503);
+    assert.equal(answer.body.code, 'quota_busy');
+    assert.equal(app.stats.handlerRuns, 0);
+    assert.equal(pool.rows('lab_guide'), 0);
+    assert.equal(warned.filter((line) => /\[checkQuota\] lab_guide/.test(line)).length, 1);
+    assertClientsReturned(pool, { count: 1 });
+  } finally {
+    console.warn = realConsoleWarn;
+    await app.close();
+  }
+});
+
+for (const [name, options] of [
+  ['the count fails', { failOn: /^SELECT COUNT/ }],
+  ['the commit fails', { failOn: /^COMMIT$/ }],
+  ['the rollback after a lock timeout fails', { failOn: /^ROLLBACK$/, lockBusy: true }],
+]) {
+  test(`checkQuota discards the connection and records nothing when ${name}`, async () => {
+    const pool = fakePool(options);
+    const app = await quotaApp(pool);
+    const real = { error: console.error, warn: console.warn };
+    console.error = console.warn = () => {};
+    try {
+      assert.equal((await app.send({ user: 'fails' })).status, options.lockBusy ? 503 : 500);
+      assert.equal(app.stats.handlerRuns, 0);
+      assert.equal(pool.rows('lab_guide'), 0);
+      assertClientsReturned(pool, { count: 1, discarded: 1 });
+    } finally {
+      Object.assign(console, real);
+      await app.close();
+    }
+  });
+}
+
+test('checkQuota survives an error event on the connection it is using', async () => {
+  const pool = fakePool();
+  const app = await quotaApp(pool);
+  const real = console.error;
+  const logged = [];
+  console.error = (...args) => { logged.push(args.join(' ')); };
+  try {
+    const hold = pool.holdNextCount();
+    const answer = app.send({ user: 'error-event' });
+    await hold.started;
+    pool.clients[0].emit('error', new Error('connection dropped'));
+    hold.release();
+    assert.equal((await answer).status, 200);
+    assert.equal(logged.filter((line) => /\[checkQuota\].*connection dropped/.test(line)).length, 1);
+  } finally {
+    console.error = real;
+    await app.close();
+  }
 });
 
 // ---------------------------------------------------------------------------------------

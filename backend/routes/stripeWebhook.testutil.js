@@ -1,11 +1,11 @@
-// Helpers for the Stripe webhook tests: a stand-in Stripe SDK, signed deliveries, and a
+// Helpers for the Stripe route tests: a stand-in Stripe SDK, signed deliveries, and a
 // server on a free port.
 //
 // installFakeStripe() must run before anything requires functions/stripeClient.js (and so
 // before the webhook router), because that module binds the SDK when it is first loaded.
 // The stand-in keeps the real SDK's webhook helpers, so signatures are checked by Stripe's
-// own code, and answers subscriptions.retrieve from a map the test controls. Nothing here
-// talks to Stripe.
+// own code, answers subscriptions.retrieve from a map the test controls, and records each
+// checkout or portal session it is asked to create. Nothing here talks to Stripe.
 
 const http = require('node:http');
 const util = require('node:util');
@@ -30,7 +30,17 @@ function installFakeStripe() {
             if (!fake.subscriptions.has(id)) throw new Error(`no such subscription in the test: ${id}`);
             return structuredClone(fake.subscriptions.get(id));
         },
+        // Each session requested, as { kind: 'checkout' | 'portal', params, options }.
+        sessions: [],
+        // Replace to make creating a session fail.
+        createSession: async (kind) => ({ id: `${kind}_test`, url: `https://stripe.test/${kind}` }),
     };
+    const sessionsOf = (kind) => ({
+        create: (params, options) => {
+            fake.sessions.push(structuredClone({ kind, params, options }));
+            return fake.createSession(kind);
+        },
+    });
     class FakeStripe {
         constructor(key, config) {
             fake.constructed.push({ key, config });
@@ -40,6 +50,8 @@ function installFakeStripe() {
                     return fake.retrieve(id);
                 },
             };
+            this.checkout = { sessions: sessionsOf('checkout') };
+            this.billingPortal = { sessions: sessionsOf('portal') };
         }
     }
     FakeStripe.webhooks = RealStripe.webhooks;

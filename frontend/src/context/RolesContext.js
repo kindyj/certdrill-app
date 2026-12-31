@@ -1,9 +1,14 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useIsAuthenticated } from '@azure/msal-react';
 import { useAuthFetch } from '../hooks/useAuthFetch';
+import { parsePaywall } from '../api/subscription';
+
+const PAYWALL_OFF = { enabled: false };
+const REFRESH_TIMEOUT_MS = 10000;
 
 const RolesContext = createContext({
   roles: [], isAdmin: false, isBetaTester: false, generationPaused: false, loading: true,
+  paywall: PAYWALL_OFF, plan: null, paywallReady: false, refresh: () => Promise.resolve(),
 });
 
 // The Profile page counts days in the time zone saved on the user. GET /api/me
@@ -29,25 +34,75 @@ export function RolesProvider({ children }) {
   // leaves the UI as it is today rather than falsely claiming a pause.
   const [generationPaused, setGenerationPaused] = useState(false);
   const [loading, setLoading] = useState(true);
+  // From GET /api/me: the paywall state (parsePaywall describes it) and the user's plan,
+  // 'subscribed', 'free' or null when the server could not look it up. For display only;
+  // the server decides what a user may do.
+  const [paywall, setPaywall] = useState(PAYWALL_OFF);
+  const [plan, setPlan] = useState(null);
+  // False until the signed-in user's first read has ended, so a page that leaves when the
+  // paywall is off does not leave before the answer is in.
+  const [meRead, setMeRead] = useState(false);
+
+  const authFetchRef = useRef(authFetch);
+  useEffect(() => { authFetchRef.current = authFetch; });
+  // Goes up with each read of GET /api/me, so an answer that a newer read has overtaken
+  // does not replace the newer one.
+  const readRef = useRef(0);
 
   useEffect(() => {
     if (!isAuthenticated) {
       setRoles([]);
       setGenerationPaused(false);
+      setPaywall(PAYWALL_OFF);
+      setPlan(null);
+      setMeRead(false);
       setLoading(false);
       return;
     }
     setLoading(true);
+    const read = ++readRef.current;
     authFetch(`${process.env.REACT_APP_API_URL}/api/me`)
-      .then(r => r.json())
-      .then(d => {
+      .then(async (r) => {
+        const d = await r.json();
         setRoles(d.roles || []);
         setGenerationPaused(!!d.generationPaused);
+        if (read === readRef.current) {
+          setPaywall(r.ok === false ? null : parsePaywall(d));
+          setPlan(d.plan ?? null);
+          setMeRead(true);
+        }
         setLoading(false);
         saveTimeZoneIfChanged(authFetch, d);
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        if (read === readRef.current) {
+          setPaywall(null);
+          setMeRead(true);
+        }
+        setLoading(false);
+      });
   }, [isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reads the paywall state and the plan again. Never rejects. A value the server could not
+  // look up, or a read that failed, leaves what is already known in place.
+  const refresh = useCallback(async () => {
+    const read = ++readRef.current;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+    try {
+      const res = await authFetchRef.current(`${process.env.REACT_APP_API_URL}/api/me`, { signal: controller.signal });
+      if (!res.ok) return;
+      const me = await res.json();
+      if (read !== readRef.current) return;
+      const next = parsePaywall(me);
+      if (next) setPaywall(next);
+      if (me.plan) setPlan(me.plan);
+    } catch (err) {
+      console.error('Failed to read the plan:', err);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }, []);
 
   return (
     <RolesContext.Provider value={{
@@ -56,6 +111,10 @@ export function RolesProvider({ children }) {
       isBetaTester: roles.includes('beta_tester'),
       generationPaused,
       loading,
+      paywall,
+      plan,
+      paywallReady: !isAuthenticated || meRead,
+      refresh,
     }}>
       {children}
     </RolesContext.Provider>

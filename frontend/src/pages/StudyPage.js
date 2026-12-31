@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
 import { useRoles } from '../context/RolesContext';
 import { settleWrite } from '../api/settleWrite';
+import { isAllowanceSpent, isLimited, readDailyLimit } from '../api/subscription';
 import './Study.css';
 
 import SelectDomain from './StudyPageComponents/SelectDomain';
@@ -12,10 +13,20 @@ import QuestionsList from './StudyPageComponents/QuestionsList';
 import AddGoal from '../components/AddGoal';
 import NewTopicModal from './StudyPageComponents/NewTopicModal';
 import TopicSearch from './StudyPageComponents/TopicSearch';
+import UpgradePrompt from '../components/UpgradePrompt';
 
 function Study() {
   const { authFetch } = useAuthFetch();
-  const { isAdmin } = useRoles();
+  const { isAdmin, paywall, refresh } = useRoles();
+  const limited = isLimited(paywall);
+  // Set once the server answers that no question is left today; the upgrade prompt then
+  // takes the place of the question.
+  const [limitReached, setLimitReached] = useState(null);
+  // How many times the server has been asked for questions, and how many of the ones it
+  // sent are new today and have not been on the card yet. Both feed the count of questions
+  // left today.
+  const [questionReads, setQuestionReads] = useState(0);
+  const [unseenCount, setUnseenCount] = useState(0);
 
   const [domains, setDomains] = useState([]);
   const [selectedDomain, setSelectedDomain] = useState(
@@ -61,6 +72,14 @@ function Study() {
       return !prev;
     });
   };
+
+  const countQuestionRead = useCallback(() => setQuestionReads((n) => n + 1), []);
+
+  // The server counts a question when it sends it, so read the day's count again after
+  // each answer from a question route.
+  useEffect(() => {
+    if (questionReads > 0 && (limited || limitReached)) refresh();
+  }, [questionReads, limited, limitReached, refresh]);
 
   // Load domains (with groups nested) on mount
   useEffect(() => {
@@ -116,9 +135,15 @@ function Study() {
   // Load random questions when Study Everything is selected
   useEffect(() => {
     if (selectedDomain !== 'all') return;
+    setLimitReached(null);
     authFetch(`${process.env.REACT_APP_API_URL}/api/questions/random`)
-      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-      .then((data) => setQuestions(data))
+      .then(async (res) => {
+        const limit = await readDailyLimit(res);
+        if (limit) { setLimitReached(limit); return; }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setQuestions(await res.json());
+        countQuestionRead();
+      })
       .catch((err) => console.error('Error fetching random questions:', err));
   }, [selectedDomain]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -147,14 +172,21 @@ function Study() {
     setExtendDate('');
     setGoalError(null);
     setQuestions([]);
+    setLimitReached(null);
     if (!selectedTopic) return;
 
     setQuestionsLoading(true);
 
     authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}/with-goal`)
-      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-      .then(({ questions, goal }) => {
+      .then(async (res) => {
+        const limit = await readDailyLimit(res);
+        // This answer carries no goal, so the goal section is hidden rather than shown as
+        // if none were set.
+        if (limit) { setLimitReached({ ...limit, goalUnread: true }); return; }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const { questions, goal } = await res.json();
         setQuestions(questions);
+        countQuestionRead();
         setGoalDate(goal.goal_date ? goal.goal_date.split('T')[0] : '');
         setStartDate(goal.start_date ? goal.start_date.split('T')[0] : '');
       })
@@ -194,7 +226,22 @@ function Study() {
     setSidebarOpen(false);
   };
 
+  const reloadQuestions = async () => {
+    const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`);
+    const limit = await readDailyLimit(res);
+    if (limit) { setLimitReached(limit); return; }
+    if (!res.ok) return;
+    setQuestions(await res.json());
+    countQuestionRead();
+  };
+
   const handleGenerateQuestions = async () => {
+    // The server would make the question but not send it, so refuse before the paid call.
+    // The button is also hidden then; this guard covers a stale page.
+    if (isAllowanceSpent(paywall)) {
+      setLimitReached({ limit: paywall.limit });
+      return;
+    }
     setLoading(true);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 90000);
@@ -221,8 +268,7 @@ function Study() {
         alert(`${data.error}. No question was added; please try again.`);
         return;
       }
-      const qRes = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`);
-      if (qRes.ok) setQuestions(await qRes.json());
+      await reloadQuestions();
     } catch (err) {
       if (err.name === 'AbortError') alert('Request timed out after 90 seconds. Please try again.');
       else { console.error('Error generating question:', err); alert('Failed to generate question. Please try again.'); }
@@ -263,8 +309,7 @@ function Study() {
       setBatchProgress(i + 1);
     }
     try {
-      const qRes = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`);
-      if (qRes.ok) setQuestions(await qRes.json());
+      await reloadQuestions();
     } catch (err) {
       console.error('Error refreshing questions after batch generate:', err);
     }
@@ -508,11 +553,17 @@ function Study() {
     setExtendDate('');
   };
 
+  // Questions already sent but not shown yet are still left for the learner to study.
+  const questionsLeft = limited && !limitReached && Number.isFinite(paywall.limit - paywall.served)
+    ? Math.min(paywall.limit, Math.max(0, paywall.limit - paywall.served) + unseenCount)
+    : null;
+
   const selectedTopicObj = topics.find((t) => t.id === parseInt(selectedTopic, 10));
   const daysRemaining = goalDate ? Math.floor((new Date(goalDate) - new Date()) / (1000 * 60 * 60 * 24)) : null;
 
   const goalPace = (() => {
-    if (!goalDate || !startDate || questions.length === 0) return null;
+    // A limited user's list is cut to the day's allowance, so it says nothing about readiness.
+    if (limited || !goalDate || !startDate || questions.length === 0) return null;
     // Parse as local midnight to avoid UTC offset shifting the date by a day
     const parseLocal = (str) => {
       const [y, m, d] = str.split('-').map(Number);
@@ -535,7 +586,7 @@ function Study() {
   })();
 
   return (
-    <div className="study-page">
+    <div className={`study-page${limited || limitReached ? ' study-page--limited' : ''}`}>
       <div className={`study-layout${sidebarCollapsed ? ' study-layout--collapsed' : ''}`}>
 
         {sidebarOpen && (
@@ -674,7 +725,7 @@ function Study() {
           )}
 
           {/* Goal section */}
-          {selectedTopic && (
+          {selectedTopic && !limitReached?.goalUnread && (
             <>
               <hr className="study-sidebar-divider" />
               {goalDate ? (
@@ -747,20 +798,33 @@ function Study() {
             ☰ Topics
           </button>
           <Link to="/faq" className="study-help-link">? Help</Link>
-          <QuestionsList
-            questions={questions}
-            selectedTopic={selectedTopic}
-            selectedDomain={selectedDomain}
-            isRandomMode={isRandomMode}
-            onGenerateQuestion={handleGenerateQuestions}
-            generatingQuestion={loading}
-            isAdmin={isAdmin}
-            onBatchGenerate={handleBatchGenerate}
-            batchGenerating={batchGenerating}
-            batchProgress={batchProgress}
-            goalPace={goalPace}
-            questionsLoading={questionsLoading}
-          />
+          {questionsLeft !== null && (
+            <p className="study-questions-left">
+              <strong>{questionsLeft} of {paywall.limit}</strong> free questions left today
+            </p>
+          )}
+          {limitReached ? (
+            <UpgradePrompt limit={limitReached.limit} resetsAt={limitReached.resetsAt} takeFocus />
+          ) : (
+            <QuestionsList
+              questions={questions}
+              selectedTopic={selectedTopic}
+              selectedDomain={selectedDomain}
+              isRandomMode={isRandomMode}
+              onGenerateQuestion={handleGenerateQuestions}
+              generatingQuestion={loading}
+              isAdmin={isAdmin}
+              onBatchGenerate={handleBatchGenerate}
+              batchGenerating={batchGenerating}
+              batchProgress={batchProgress}
+              goalPace={goalPace}
+              questionsLoading={questionsLoading}
+              onLimitReached={setLimitReached}
+              onQuestionsRead={countQuestionRead}
+              onUnseenChange={setUnseenCount}
+              noneLeftToday={questionsLeft === 0}
+            />
+          )}
         </main>
 
       </div>

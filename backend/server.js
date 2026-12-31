@@ -36,6 +36,7 @@ const cors = require('cors');
 const cron = require('node-cron');
 const { Pool } = require('pg');
 
+const refuseEmptyPathSegment = require('./middleware/refuseEmptyPathSegment');
 const aiLogger = require('./middleware/aiLogger');
 const auth = require('./middleware/auth');
 const adminOnly = require('./middleware/adminOnly');
@@ -94,6 +95,10 @@ pool.query('SELECT NOW()', (err, res) => {
     if (err) console.error('Error connecting to the database:', err);
     else console.log('Connected to the database at:', res.rows[0].now);
 });
+
+// A path with an empty segment is answered 404. Keep it the first thing registered, so it
+// applies to everything below.
+app.use(refuseEmptyPathSegment);
 
 // Stripe's webhook. Mounted before express.json(), because its signature covers the raw
 // body, and before the auth middleware, because Stripe sends no user token. It has its own
@@ -265,6 +270,7 @@ app.use('/api', require('./routes/goals')(pool));
 app.use('/api', require('./routes/push')(pool));
 app.use('/api', require('./routes/profile')(pool));
 app.use('/api', require('./routes/feedback')(pool));
+app.use('/api/stripe', require('./routes/stripeBilling')(pool));
 app.use('/api', require('./routes/similarity')(pool));
 app.use('/api', require('./routes/videoRatings')(pool));
 app.use('/api', require('./routes/adminVideos')(pool));
