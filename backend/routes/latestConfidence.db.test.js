@@ -53,8 +53,32 @@ const RIGHT = { correct: true };
 const WRONG = { correct: false };
 const rated = (confidence) => ({ correct: true, confidence });
 
+// Outside a transaction a statement that fails undoes only itself. This gives the routes
+// the same inside the test's one transaction, by running each statement, one at a time, in
+// its own savepoint.
+function eachStatementAlone(pool) {
+  let previous = Promise.resolve();
+  const query = (text, params) => {
+    const result = previous.then(async () => {
+      await pool.query('SAVEPOINT statement_alone');
+      try {
+        const answer = await pool.query(text, params);
+        await pool.query('RELEASE SAVEPOINT statement_alone');
+        return answer;
+      } catch (error) {
+        await pool.query('ROLLBACK TO SAVEPOINT statement_alone');
+        throw error;
+      }
+    });
+    previous = result.catch(() => {});
+    return result;
+  };
+  return { ...pool, query };
+}
+
 async function withApp(fn) {
-  await withRolledBackTransaction(async (pool) => {
+  await withRolledBackTransaction(async (transactionPool) => {
+    const pool = eachStatementAlone(transactionPool);
     await pool.query(`SET LOCAL TIME ZONE '${SESSION_TIME_ZONE}'`);
     await pool.query(FIXTURE);
     const { rows: [{ now }] } = await pool.query('SELECT NOW() AS now');
