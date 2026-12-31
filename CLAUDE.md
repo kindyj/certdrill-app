@@ -196,11 +196,11 @@ There is no unique constraint on `(user_id, question_id)`, and the study loop se
 
 - **Accuracy and question counts use first attempts only:** `DISTINCT ON (question_id) … ORDER BY question_id, created_at`. A plain `COUNT(*)` over-counts the questions a user got wrong.
 - **The one exception is the Profile "Recall accuracy" tile,** which is attempt-weighted on purpose and named to say so.
-- **Confidence collapses per question by `MAX`,** not by first attempt: accuracy asks whether you knew it the first time, confidence asks how well you know it now. The cumulative chart sums per-question increases so it never falls.
+- **Confidence is each question's latest state,** not its first attempt: the latest rating, or 0 once the question has been answered wrong since, until it is rated again. Accuracy asks whether you knew it the first time, confidence asks how well you know it now. An unrated right answer changes nothing. `functions/latestConfidence.js` is the one definition; the profile totals, the history chart and `last_confidence` in both study queries use it. The chart sums each question's daily changes, so it falls when a question lapses or is rated lower. Tests: `routes/latestConfidence.db.test.js`.
 
 ### Study order is spaced repetition
 
-Each `(user, question)` has a row in `user_question_srs`. Both study queries in `routes/questions.js` serve due questions first; a missing row means due now. `functions/srs.js` schedules on every answer and rating: wrong is due now, Low 1 day, Medium 3, High 7 then doubling to a cap of 180. Scheduling is best-effort, so a failure there never fails a recorded answer. Order comes from `next_review_at`; confidence is for display only.
+Each `(user, question)` has a row in `user_question_srs`. Both study queries in `routes/questions.js` serve due questions first; a missing row means due now. `functions/srs.js` schedules on every answer and rating: wrong is due now, Low 1 day, Medium 3, High 7 then doubling to a cap of 180. Scheduling is best-effort, so a failure there never fails a recorded answer. Order comes from `next_review_at`; the displayed confidence (`last_confidence`) plays no part in it. Ties are broken by `best_confidence`, the highest rating ever given, which is not returned.
 
 ### Profile days are the user's local days
 

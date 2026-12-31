@@ -190,7 +190,7 @@ test('profile: each topic counts the questions it serves, first attempts only', 
     assert.equal(byTopic[A].correct, '4');
     assert.equal(byTopic[A].shared_answered, '0');
     assert.equal(byTopic[A].question_count, 8, 'q1 q2 q3 q4, plus the withdrawn q5 q7 q8 q9; not q6');
-    assert.equal(byTopic[A].confidence_total, 4, 'the best confidence on q1, once, and q2');
+    assert.equal(byTopic[A].confidence_total, 4, 'the latest confidence on q1, once, and q2');
 
     // B serves its own q11 plus q1 and q2 through the capped link; q3 is beyond the cap.
     // Withdrawn questions are outside the cap: q7 and q9 stay in its history

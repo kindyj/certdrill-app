@@ -850,6 +850,104 @@ describe('rating confidence', () => {
   });
 });
 
+describe('the confidence in each question is its latest state', () => {
+  const saved = () => reply(200, { message: 'Confidence level recorded successfully' });
+  const HIGH_QUESTION = { ...QUESTION, last_confidence: 3 };
+  const total = (c) => find(c, '.study-stats-bar').textContent;
+
+  async function submit(c, option) {
+    await chooseAnswer(c, option);
+    await click(button(c, 'Submit Answer'));
+  }
+
+  test('a saved wrong answer drops the question to 0 in the total and the goal bar', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 140 }) });
+    const c = await show({ questions: [HIGH_QUESTION, OTHER_QUESTION], goalPace: { timePct: 0.5 } });
+    expect(total(c)).toContain('4 / 6');
+    expect(total(c)).toContain("4 / 3Today's Goal");
+
+    await submit(c, '80');
+    expect(total(c)).toContain('1 / 6');
+    expect(total(c)).toContain("1 / 3Today's Goal");
+  });
+
+  test('a right answer leaves the total alone until it is rated', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 141 }) });
+    const c = await show({ questions: [HIGH_QUESTION] });
+    await submit(c, '443');
+    expect(total(c)).toContain('3 / 3');
+    expect(text(c)).toContain('Previous: 3');
+  });
+
+  test('a wrong answer that was not saved leaves the total alone', async () => {
+    serve({ 'POST /api/questions/7': () => reply(500, {}) });
+    const c = await show({ questions: [HIGH_QUESTION] });
+    await submit(c, '80');
+    expect(total(c)).toContain('3 / 3');
+  });
+
+  test('after a lapse the question shows Previous: 0, and a new rating counts in full', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 142 }),
+      'GET /api/questions/3': () => reply(200, [{ ...QUESTION, last_confidence: 0 }]),
+      'POST /api/confidence/7': saved,
+    });
+    const c = await show({ questions: [HIGH_QUESTION] });
+    await submit(c, '80');
+    await click(button(c, 'Next Question →'));
+    await submit(c, '443');
+    expect(text(c)).toContain('Previous: 0');
+
+    await click(button(c, 'Medium'));
+    expect(total(c)).toContain('2 / 3');
+  });
+
+  test('a question served again after a rating shows that rating, and a lapse takes all of it away', async () => {
+    // The next question is fetched before the rating is given, so it carries the old one.
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 143 }),
+      'POST /api/confidence/7': saved,
+    });
+    const c = await show();
+    await submit(c, '443');
+    await click(button(c, 'High'));
+    await click(button(c, 'Next Question →'));
+    await submit(c, '443');
+    expect(text(c)).toContain('Previous: 3');
+
+    await click(button(c, 'Next Question →'));
+    await submit(c, '80');
+    expect(total(c)).toContain('0 / 3');
+  });
+
+  test('a wrong answer that saves after the learner has moved on still counts in the total', async () => {
+    const pending = deferred();
+    serve({
+      'POST /api/questions/7': () => pending.promise,
+      'GET /api/questions/random': () => reply(200, [ANSWERED_OTHER]),
+    });
+    const c = await show({ questions: [{ ...ANSWERED, last_confidence: 3 }], isRandomMode: true });
+    await submit(c, '80');
+    expect(total(c)).toContain('3 / 3');
+    await click(button(c, 'Load More Questions'));
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 144 }) });
+    await settle();
+    expect(total(c)).toContain('0 / 3');
+  });
+
+  test("a wrong answer that saves after the list has changed leaves the new list's total alone", async () => {
+    const pending = deferred();
+    serve({ 'POST /api/questions/7': () => pending.promise });
+    const c = await show({ questions: [HIGH_QUESTION] });
+    await submit(c, '80');
+    await view.rerender(<QuestionsList {...props({ questions: [HIGH_QUESTION, OTHER_QUESTION] })} />);
+    pending.resolve({ ok: true, status: 201, json: () => Promise.resolve({ userAnswerId: 145 }) });
+    await settle();
+    expect(total(c)).toContain('4 / 6');
+  });
+});
+
 describe('flagging a question', () => {
   test('a flag the server rejects says so and keeps the text, and the retry can succeed', async () => {
     serve({
