@@ -141,6 +141,8 @@ for (const [name, attempts, expected] of [
   ['rated High, then rated Low: Low', [rated(HIGH), rated(LOW)], LOW],
   ['rated High, then right but not rated: still High', [rated(HIGH), RIGHT], HIGH],
   ['answered but never rated: 0', [WRONG, RIGHT], 0],
+  ['right but not rated between a High and a wrong answer: 0', [rated(HIGH), RIGHT, WRONG], 0],
+  ['right but not rated, then rated Medium: Medium', [RIGHT, rated(MEDIUM)], MEDIUM],
 ]) {
   test(`latest confidence: ${name}`, { skip }, () => withApp(async ({ at, answer, shown }) => {
     for (const [i, attempt] of attempts.entries()) await answer(Q1, attempt, at(i - attempts.length, '12:00'));
