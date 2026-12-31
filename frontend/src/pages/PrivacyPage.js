@@ -94,7 +94,7 @@ function PrivacyPage() {
                                 <tr>
                                     <td><strong>Anthropic</strong></td>
                                     <td>Question generation, lab guides, topic creation and checks of questions and topics</td>
-                                    <td>Topic names, question text, answers and explanations, and the topic name you type when you create a topic. We do not send your name, email address or account identifier</td>
+                                    <td>Topic, group and domain names, question text, answers and explanations, and the topic name you type when you create a topic. We do not send your name, email address or account identifier</td>
                                 </tr>
                                 <tr>
                                     <td><strong>OpenAI</strong></td>

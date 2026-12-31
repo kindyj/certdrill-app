@@ -5,7 +5,10 @@
 //   generation - the last scheduled call that stored a question. generateQuestion
 //                writes an ai_usage row with STORED_ENDPOINT for it, because the
 //                questions table records no creation time.
-//   review     - the last question the validity check stamped, while any is due.
+//   review     - the last nightly run that gave a verdict, while any question is due.
+//                ./nightlyValidityCheck.js writes a row with REVIEWED_ENDPOINT for it.
+//                questions.last_validated cannot say: a new question gets the time it
+//                was added, and the admin's check stamps it too.
 // Each runs at least once a day, so MAX_SILENCE_HOURS without a result means two
 // nights in a row were missed.
 
@@ -14,6 +17,9 @@ const { getScheduledDailyCap } = require('./scheduledGenerationCap');
 
 /** ai_usage.endpoint of the row that records "a scheduled call stored a question". Not a call. */
 const STORED_ENDPOINT = 'question_stored';
+
+/** ai_usage.endpoint of the row that records "a nightly run gave a verdict". Not a call. */
+const REVIEWED_ENDPOINT = 'question_reviewed';
 
 const MAX_SILENCE_HOURS = 60;
 
@@ -30,7 +36,7 @@ const HEALTH_SQL = `
                  AND (last_validated IS NULL OR last_validated < NOW() - INTERVAL '90 days')
            )) AS review_ok
     FROM (SELECT MAX(created_at) AS at FROM ai_usage WHERE user_id IS NULL AND endpoint = $1) stored,
-         (SELECT MAX(last_validated) AS at FROM questions) reviewed`;
+         (SELECT MAX(created_at) AS at FROM ai_usage WHERE user_id IS NULL AND endpoint = $3) reviewed`;
 
 /**
  * @param {object} pool - pg Pool
@@ -44,7 +50,7 @@ function createAiJobHealth(pool, { clock = Date.now } = {}) {
 
     const read = () => {
         if (reading && clock() - reading.at < REUSE_MS) return reading.promise;
-        const current = { at: clock(), promise: pool.query(HEALTH_SQL, [STORED_ENDPOINT, MAX_SILENCE_HOURS]).then(({ rows }) => rows[0]) };
+        const current = { at: clock(), promise: pool.query(HEALTH_SQL, [STORED_ENDPOINT, MAX_SILENCE_HOURS, REVIEWED_ENDPOINT]).then(({ rows }) => rows[0]) };
         reading = current;
         current.promise.catch(() => { if (reading === current) reading = null; });
         return current.promise;
@@ -69,4 +75,4 @@ function createAiJobHealth(pool, { clock = Date.now } = {}) {
     };
 }
 
-module.exports = { createAiJobHealth, STORED_ENDPOINT, MAX_SILENCE_HOURS };
+module.exports = { createAiJobHealth, STORED_ENDPOINT, REVIEWED_ENDPOINT, MAX_SILENCE_HOURS };

@@ -78,7 +78,7 @@ All are registered with `{ timezone: 'UTC' }`.
 | `10 0-21/3` + `40 1-22/3` | `generateNearCompleteQuestion` | smallest deficit first |
 | `20 0-21/3` + `50 1-22/3` | `generateLowestCountQuestion` | fewest questions first |
 | `0 2 * * *` | `checkVideoRatings` | alerts on low-rated videos |
-| `0 3 * * *` | `runNightlyValidityChecks` | checks a ninetieth of the bank and soft-deletes questions scoring ≤89 (sets `deleted_at`); a check with no verdict leaves the question alone, and three of those in a row end the run |
+| `0 3 * * *` | `runNightlyValidityChecks` | checks a ninetieth of the bank and soft-deletes questions scoring ≤89 (sets `deleted_at`); a check with no verdict leaves the question alone, and three provider failures in a row end the run |
 | `0 4 * * *` | `validateTopic` | topic URLs and currency |
 | `0 * * * *` | `sendDailyReminders` | hourly push at each user's `notify_hour` |
 
@@ -97,11 +97,13 @@ Public, before auth, read by the homepage teaser. Each UTC day it serves one liv
 
 ### Whether the scheduled AI jobs still work: `GET /health/ai`
 
-Public. 503 when no scheduled call has stored a question, or no question has been reviewed, for 60 hours (`functions/aiJobHealth.js`), or when that cannot be read. `.github/workflows/ai-jobs.yml` asks once a day and fails on it, and GitHub emails that failure. `/health` carries the same states and stays 200.
+Public. 503 when no scheduled call has stored a question, or no nightly run has given a verdict, for 60 hours (`functions/aiJobHealth.js`), or when that cannot be read. `.github/workflows/ai-jobs.yml` asks once a day and fails on it, and GitHub emails that failure. `/health` carries the same states and stays 200.
 
 - **It is read from what the jobs leave in the database,** never from memory or from the fact that a job ran: every call can fail while the crons fire on time.
-- **A scheduled call that stored something adds one `ai_usage` row with endpoint `question_stored`,** because `questions` has no creation time. It is not a call: leave it out of any count of calls, and out of `SCHEDULED_SOURCES`.
-- **A pause, or a cap of 0, is not a stop.**
+- **Each job records its own result as one `ai_usage` row:** `question_stored` for a scheduled call that stored something, `question_reviewed` for a nightly run that gave a verdict. They are not calls: leave them out of any count of calls, and out of `SCHEDULED_SOURCES`.
+- **`questions.last_validated` does not show that the review works:** it defaults to the time a question was added, and the admin's check stamps it too.
+- **A pause, or a cap of 0, is not a stop.** After one longer than 60 hours, 503 until the next stored question.
+- **GitHub switches a scheduled workflow off after 60 days without activity in the repository,** and says so by email.
 
 ### Pausing question generation: `QUESTION_GENERATION_PAUSED`
 

@@ -155,10 +155,22 @@ for (const score of [undefined, null, 'high', -1, 101]) {
     test(`a score of ${score} is no verdict: the question is neither stamped nor withdrawn`, async () => {
         cannedModelJson = { Answer_validity: score };
         const pool = makeRecordingPool(QUESTION_ROW);
-        assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'failed' });
+        assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'no_answer' });
         assert.deepEqual(writes(pool), []);
     });
 }
+
+test('a refusal is about the question, not the provider', async () => {
+    const answer = claude.reply;
+    claude.reply = async () => response(null, { stop_reason: 'refusal', content: [] });
+    try {
+        const pool = makeRecordingPool(QUESTION_ROW);
+        assert.deepEqual(await silently(() => validityCheck(pool)), { questionId: 42, outcome: 'no_answer' });
+        assert.deepEqual(writes(pool), []);
+    } finally {
+        claude.reply = answer;
+    }
+});
 
 test('a question the model did not answer for is left as it was', async () => {
     const answer = claude.reply;

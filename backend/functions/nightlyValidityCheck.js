@@ -2,8 +2,11 @@
 // every question is checked once per 90 days whatever the bank's size.
 
 const validityCheck = require('./validityCheck');
+const { REVIEWED_ENDPOINT } = require('./aiJobHealth');
 
-// This many checks in a row without a verdict is the provider, not the questions.
+// This many failures of the provider in a row end the night's run. A question the
+// provider answered without a verdict is not one of them: it stays the oldest, so a few
+// of those would otherwise end every night's run before it reached any other question.
 const MAX_CONSECUTIVE_FAILURES = 3;
 
 async function runNightlyValidityChecks(pool, { check = validityCheck } = {}) {
@@ -16,15 +19,19 @@ async function runNightlyValidityChecks(pool, { check = validityCheck } = {}) {
     // the run to reach the others. The next night tries it again.
     const skip = [];
     let failuresInARow = 0;
+    let recorded = false;
     for (let i = 0; i < runs; i++) {
         const checked = await check(pool, { skip });
         if (!checked) return;
-        if (checked.outcome !== 'failed') {
-            failuresInARow = 0;
-            continue;
+        const { questionId, outcome } = checked;
+        if (outcome === 'passed' || outcome === 'withdrawn') {
+            // Once a night, for ./aiJobHealth.js.
+            if (!recorded) await pool.query('INSERT INTO ai_usage (user_id, endpoint) VALUES (NULL, $1)', [REVIEWED_ENDPOINT]);
+            recorded = true;
+        } else {
+            skip.push(questionId);
         }
-        skip.push(checked.questionId);
-        failuresInARow++;
+        failuresInARow = outcome === 'failed' ? failuresInARow + 1 : 0;
         if (failuresInARow === MAX_CONSECUTIVE_FAILURES) {
             console.error(`[validity-cron] Stopping: ${failuresInARow} checks in a row failed`);
             return;

@@ -1,5 +1,6 @@
 // validityCheck.js — checks the question that has gone longest without a check.
 
+const { ClaudeCallError } = require('./claude');
 const { reviewQuestion } = require('./reviewQuestion');
 
 const DEADLINE_MS = 120 * 1000;
@@ -8,9 +9,9 @@ const DEADLINE_MS = 120 * 1000;
  * @param {object} pool - pg Pool
  * @param {object} [options]
  * @param {number[]} [options.skip] - ids to leave out, because their check failed earlier in this run
- * @returns {Promise<{questionId: number, outcome: 'passed'|'withdrawn'|'failed'}|null>} null
- *   when no question is due. `failed` means there was no verdict: the question is
- *   unchanged and stays the oldest.
+ * @returns {Promise<{questionId: number, outcome: 'passed'|'withdrawn'|'no_answer'|'failed'}|null>}
+ *   null when no question is due. `no_answer`: the provider answered, without a verdict.
+ *   `failed`: the provider did not answer. Both leave the question unchanged and the oldest.
  */
 async function validityCheck(pool, { skip = [] } = {}) {
     const { rows } = await pool.query(`
@@ -30,7 +31,8 @@ async function validityCheck(pool, { skip = [] } = {}) {
         review = await reviewQuestion(question, { caller: 'validityCheck', deadlineMs: DEADLINE_MS });
     } catch (error) {
         console.error(`[validity-cron] no verdict on question ${question.id}:`, error.message);
-        return { questionId: question.id, outcome: 'failed' };
+        const answered = error instanceof ClaudeCallError && error.code !== 'timeout';
+        return { questionId: question.id, outcome: answered ? 'no_answer' : 'failed' };
     }
     const { result, passed, docsUrl } = review;
 

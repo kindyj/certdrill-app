@@ -211,12 +211,12 @@ cron.schedule('0 4 * * *', () => {
 // Daily question endpoint — must be registered BEFORE auth middleware
 setupDailyQuestion(app, pool);
 
-// Cron: generate daily question at midnight UTC
+// Cron: generate questions for a random topic at midnight UTC
 cron.schedule('0 0 * * *', () => {
     generateTodayQuestion(pool).catch(err => console.error('[daily-question-cron] Failed:', err));
 }, { timezone: 'UTC' });
 
-// Cron: generate one deficit question every 90 min (largest deficit first)
+// Cron: one deficit generation call every 90 min (largest deficit first)
 cron.schedule('0 0-21/3 * * *', () => {
     generateDeficitQuestion(pool).catch(err => console.error('[deficit-cron] Failed:', err));
 }, { timezone: 'UTC' });
@@ -224,7 +224,7 @@ cron.schedule('30 1-22/3 * * *', () => {
     generateDeficitQuestion(pool).catch(err => console.error('[deficit-cron] Failed:', err));
 }, { timezone: 'UTC' });
 
-// Cron: generate one near-complete question every 90 min (smallest deficit first)
+// Cron: one near-complete generation call every 90 min (smallest deficit first)
 cron.schedule('10 0-21/3 * * *', () => {
     generateNearCompleteQuestion(pool).catch(err => console.error('[near-complete-cron] Failed:', err));
 }, { timezone: 'UTC' });
@@ -232,7 +232,7 @@ cron.schedule('40 1-22/3 * * *', () => {
     generateNearCompleteQuestion(pool).catch(err => console.error('[near-complete-cron] Failed:', err));
 }, { timezone: 'UTC' });
 
-// Cron: generate one lowest-count question every 90 min (fewest questions first)
+// Cron: one lowest-count generation call every 90 min (fewest questions first)
 cron.schedule('20 0-21/3 * * *', () => {
     generateLowestCountQuestion(pool).catch(err => console.error('[lowest-count-cron] Failed:', err));
 }, { timezone: 'UTC' });
