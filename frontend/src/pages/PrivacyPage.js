@@ -48,6 +48,13 @@ function PrivacyPage() {
                     <h3 className="privacy-h3">Usage records</h3>
                     <p>Each time you use an AI feature (generating a question or lab guide, or adding a topic) we store a record linked to your account with the time and how long it took, so that we can apply daily limits and track costs.</p>
 
+                    <h3 className="privacy-h3">Free question limit</h3>
+                    <p>When a daily limit on free questions applies to your account, we store which study questions we send you and on what date, to apply the limit.</p>
+
+                    <h3 className="privacy-h3">Subscriptions and payments</h3>
+                    <p>If you subscribe, Stripe and its affiliates process your payments for us. You need to give Stripe your payment details to subscribe. To provide and manage your subscription, we receive from Stripe and store, linked to your account, your Stripe customer and subscription identifiers, the identifier of the price you pay, the subscription status, when the current billing period ends and any cancellation.</p>
+                    <p>On its payment pages, Stripe collects information about your device and your activity, and may use it, and make it available to other Stripe users, to detect and block fraud.</p>
+
                     <h3 className="privacy-h3">Usage data</h3>
                     <p>We run Microsoft Azure Application Insights in your browser, and our server also sends it each request it handles, the calls it makes to other services, and its log output, to understand how the site is used and to find errors. It records the pages you open (including when you move between pages within the site), errors and unhandled failures in the page, and the requests the site makes (to our servers and to the sign-in service), including the address requested, how long they took and whether they failed. Each record carries technical details about your browser and device, such as browser type, operating system, and screen size, and the address of the page. The service may also record your IP address, or an approximate location derived from it. To tell visits and sessions apart, it may set cookies or store a random identifier in your browser; this identifier is not linked to your name or email address. We do not use this data for advertising.</p>
                     <p>We do not run advertising pixels.</p>
@@ -111,6 +118,11 @@ function PrivacyPage() {
                                     <td>Delivering study reminders, if you turn them on</td>
                                     <td>The reminder message, encrypted for your browser, and the subscription address your browser gave us</td>
                                 </tr>
+                                <tr>
+                                    <td><strong>Stripe</strong> and its affiliates</td>
+                                    <td>Subscription payments, if you subscribe</td>
+                                    <td>Your account number, and your Stripe customer identifier once you have one. Stripe collects your payment details itself</td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -121,6 +133,7 @@ function PrivacyPage() {
                 <section className="privacy-section">
                     <h2 className="privacy-h2">Data retention</h2>
                     <p>Your study data is retained for as long as your account is active. If you would like your data deleted, email <a href="mailto:joshkindy@gmail.com">joshkindy@gmail.com</a> and we will remove it within 30 days.</p>
+                    <p>Records kept for the free question limit and for subscriptions are stored for as long as your account exists.</p>
                 </section>
 
                 <section className="privacy-section">
