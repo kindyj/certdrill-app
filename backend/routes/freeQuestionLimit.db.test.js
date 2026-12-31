@@ -10,7 +10,7 @@ const { databaseTestsSkipped, withRolledBackTransaction } = require('../function
 
 // The generation route's model call is replaced before the route is loaded, by one that
 // adds a question to the topic.
-const NEW_QUESTION = 920050;
+const NEW_QUESTION = 960050;
 let generated = 0;
 const generatePath = require.resolve('../functions/generateQuestion');
 require.cache[generatePath] = {
@@ -44,27 +44,27 @@ const OTHER = 'dbtest-limit-other';
 const ADMIN = 'dbtest-limit-admin';
 const BETA = 'dbtest-limit-beta';
 const SUBSCRIBER = 'dbtest-limit-subscriber';
-const USER_ID = { [FREE]: 920001, [OTHER]: 920002, [ADMIN]: 920003, [BETA]: 920004, [SUBSCRIBER]: 920005 };
+const USER_ID = { [FREE]: 960001, [OTHER]: 960002, [ADMIN]: 960003, [BETA]: 960004, [SUBSCRIBER]: 960005 };
 
 // Topic A has eight questions, B three and EMPTY none.
-const A = 920001, B = 920002, EMPTY = 920003;
-const A_IDS = Array.from({ length: 8 }, (_, i) => 920001 + i);
-const B_IDS = [920011, 920012, 920013];
+const A = 960001, B = 960002, EMPTY = 960003;
+const A_IDS = Array.from({ length: 8 }, (_, i) => 960001 + i);
+const B_IDS = [960011, 960012, 960013];
 
 // The schedules fix the study order: a topic's questions are due in id order.
 const FIXTURE = `
-  INSERT INTO domains (id, name) VALUES (920001, 'dbtest limit domain');
-  INSERT INTO groups (id, name, domain_id) VALUES (920001, 'dbtest limit group', 920001);
+  INSERT INTO domains (id, name) VALUES (960001, 'dbtest limit domain');
+  INSERT INTO groups (id, name, domain_id) VALUES (960001, 'dbtest limit group', 960001);
   INSERT INTO topics (id, name, group_id, expected_exam_questions) VALUES
-    (${A}, 'dbtest limit A', 920001, 10), (${B}, 'dbtest limit B', 920001, 10), (${EMPTY}, 'dbtest limit empty', 920001, 10);
+    (${A}, 'dbtest limit A', 960001, 10), (${B}, 'dbtest limit B', 960001, 10), (${EMPTY}, 'dbtest limit empty', 960001, 10);
   INSERT INTO questions (id, question_text, options, correct_answer, explanation, topic_id)
-    SELECT id, 'question ' || id, '["x","y"]', 'x', 'because', CASE WHEN id < 920010 THEN ${A} ELSE ${B} END
+    SELECT id, 'question ' || id, '["x","y"]', 'x', 'because', CASE WHEN id < 960010 THEN ${A} ELSE ${B} END
     FROM UNNEST(ARRAY[${[...A_IDS, ...B_IDS]}]) AS id;
   INSERT INTO users (id, azure_oid) VALUES ${Object.entries(USER_ID).map(([oid, id]) => `(${id}, '${oid}')`).join(', ')};
   INSERT INTO user_question_srs (user_id, question_id, next_review_at)
-    SELECT u.id, q.id, TIMESTAMPTZ '2020-01-01' + (q.id - 920000) * INTERVAL '1 minute'
-    FROM users u, questions q WHERE u.id BETWEEN 920001 AND 920005 AND q.id BETWEEN 920001 AND 920013;
-  INSERT INTO goals (id, user_id, start_date, goal_date, topic) VALUES (920001, 920001, '2026-01-01', '2026-02-01', ${A});
+    SELECT u.id, q.id, TIMESTAMPTZ '2020-01-01' + (q.id - 960000) * INTERVAL '1 minute'
+    FROM users u, questions q WHERE u.id BETWEEN 960001 AND 960005 AND q.id BETWEEN 960001 AND 960013;
+  INSERT INTO goals (id, user_id, start_date, goal_date, topic) VALUES (960001, 960001, '2026-01-01', '2026-02-01', ${A});
   INSERT INTO user_roles (user_id, role) VALUES (${USER_ID[ADMIN]}, 'admin'), (${USER_ID[BETA]}, 'beta_tester');
   INSERT INTO stripe_subscriptions (id, user_id, stripe_customer_id, status, current_period_end)
     VALUES ('sub_dbtest_limit', ${USER_ID[SUBSCRIBER]}, 'cus_dbtest_limit', 'active', NOW() + INTERVAL '1 year');
@@ -173,7 +173,7 @@ test('Study Everything is trimmed to 5 and serves the same 5 again', { skip }, (
     // 60 questions that are due and never rated come ahead of the 5, whose schedules are
     // moved on, so the plain sample of 50 no longer holds them.
     await pool.query(`INSERT INTO questions (id, question_text, options, correct_answer, topic_id)
-        SELECT id, 'later', '[]', 'x', ${B} FROM GENERATE_SERIES(920101, 920160) AS id`);
+        SELECT id, 'later', '[]', 'x', ${B} FROM GENERATE_SERIES(960101, 960160) AS id`);
     await pool.query("UPDATE user_question_srs SET next_review_at = NOW() + INTERVAL '3 days' WHERE user_id = $1", [USER_ID[FREE]]);
     const again = await get('/api/questions/random');
     assert.equal(again.status, 200);
@@ -303,11 +303,13 @@ test('a question generated with some of the day left is served and counted like 
 }));
 
 for (const [kind, oid, paywall] of [['the paywall off', FREE, 'false'], ['an admin', ADMIN, 'true'], ['a beta tester', BETA, 'true'], ['a subscriber', SUBSCRIBER, 'true']]) {
-    test(`generation goes ahead for ${kind}, whatever was served today`, { skip }, () => withApp(async ({ get, pool }) => {
+    test(`generation goes ahead for ${kind}, whatever was served today`, { skip }, () => withApp(async ({ get, pool, queries }) => {
         await pool.query(`INSERT INTO daily_question_serves (user_id, served_on, question_id)
             SELECT $1, (NOW() AT TIME ZONE 'UTC')::date, UNNEST($2::int[])`, [USER_ID[oid], A_IDS.slice(0, 5)]);
         assert.deepEqual((await get(GENERATE, oid)).body, { newQuestion: 'generated' });
         assert.equal(await usageRows(pool, oid), 1);
+        // checkQuota resolves the user once; with the paywall off the route does not again.
+        if (paywall === 'false') assert.equal(queries.filter((text) => /INSERT INTO users/.test(text)).length, 1);
     }, { paywall }));
 }
 
@@ -369,7 +371,7 @@ test('when the subscription lookup fails a study route answers 500, and roles st
 // Requests that overlap need real connections, which a rolled-back transaction cannot
 // give, so the next two tests commit a user and remove it afterwards. The questions are not
 // committed: the study query is answered here with two per topic, all different.
-const CONCURRENT = { id: 920090, oid: 'dbtest-limit-concurrent' };
+const CONCURRENT = { id: 960090, oid: 'dbtest-limit-concurrent' };
 
 async function withCommittedUser(fn) {
     const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 10 });

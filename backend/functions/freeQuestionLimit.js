@@ -52,15 +52,14 @@ const RECORD_SERVES_SQL = `
     SELECT $1, ${UTC_TODAY}, UNNEST($2::int[])`;
 
 // pg_advisory_xact_lock(int4, int4), keyed by the user. The first key keeps these locks
-// apart from the other advisory locks: the scheduled cap's
-// (./scheduledGenerationCount.js) and the Stripe
-// webhook's (./stripeSubscriptions.js).
+// apart from the other advisory locks; CLAUDE.md lists the keys in use.
 const SERVE_LOCK_KEY = 4131;
 const LOCK_USER_SQL = 'SELECT pg_advisory_xact_lock($1, $2)';
 
 // The longest a claim waits for the same user's other claims, each a few short
-// statements. A wait that times out fails the request.
-const LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '5s'";
+// statements. A wait that times out fails the request. A waiting claim holds one of the app
+// pool's connections, so this stays below the pool's connectionTimeoutMillis.
+const LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '2s'";
 
 /** @returns {Promise<boolean>} true for an admin, a beta tester or a subscriber. */
 async function isUnlimited(pool, userId) {
