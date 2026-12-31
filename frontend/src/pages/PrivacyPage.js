@@ -121,7 +121,7 @@ function PrivacyPage() {
                                 <tr>
                                     <td><strong>Stripe</strong> and its affiliates</td>
                                     <td>Subscription payments, if you subscribe</td>
-                                    <td>Your account number, and your Stripe customer identifier once you have one. Stripe collects your payment details itself</td>
+                                    <td>Your account number, the plan you choose, and your Stripe customer and subscription identifiers once you have them. Stripe collects your payment details itself</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -133,7 +133,7 @@ function PrivacyPage() {
                 <section className="privacy-section">
                     <h2 className="privacy-h2">Data retention</h2>
                     <p>Your study data is retained for as long as your account is active. If you would like your data deleted, email <a href="mailto:joshkindy@gmail.com">joshkindy@gmail.com</a> and we will remove it within 30 days.</p>
-                    <p>Records kept for the free question limit and for subscriptions are stored for as long as your account exists.</p>
+                    <p>Records linked to your account that are kept for the free question limit and for subscriptions are stored for as long as your account exists.</p>
                 </section>
 
                 <section className="privacy-section">
