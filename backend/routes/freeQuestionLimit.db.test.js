@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { Pool } = require('pg');
+const { installFakeClaude } = require('../functions/claudeSdk.testutil');
 const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
 
 // The free daily question limit through the real study routes, GET /api/me and the real
@@ -26,9 +27,13 @@ require.cache[generatePath] = {
     },
 };
 
+// No test here reaches the model; the stand-in throws if one does.
+installFakeClaude();
+
 require('express-async-errors'); // as server.js does, before any router is made
 const makeQuestionsRouter = require('./questions');
 const newQuestion = require('./newQuestion');
+const newLabGuide = require('./newLabGuide');
 const checkQuota = require('../middleware/checkQuota');
 const errorHandler = require('../middleware/errorHandler');
 const { aiGenerationLimiter } = require('../middleware/aiLimiters');
@@ -90,6 +95,7 @@ async function withServer(pool, fn) {
     app.use('/api', makeQuestionsRouter(pool));
     app.use('/api', me(pool));
     newQuestion(app, pool);
+    newLabGuide(app, pool);
     app.use(errorHandler);
     const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const get = async (path, oid = FREE) => {
@@ -99,8 +105,16 @@ async function withServer(pool, fn) {
         await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
         return { status: res.status, body, remaining: res.headers.get('ratelimit-remaining') };
     };
+    const labGuide = async (body, oid = FREE) => {
+        const res = await fetch(`http://127.0.0.1:${server.address().port}/api/labguides/chatgpt`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-oid': oid },
+            body: JSON.stringify(body),
+        });
+        return { status: res.status, body: await res.json() };
+    };
     try {
-        return await fn(get);
+        return await fn(get, labGuide);
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }
@@ -118,7 +132,7 @@ const withApp = (fn, { paywall = 'true' } = {}) => withPaywall(paywall, () => wi
             return { ...client, query: (text, params) => { queries.push(text); return client.query(text, params); } };
         },
     };
-    await withServer(recording, (get) => fn({ get, pool, queries }));
+    await withServer(recording, (get, labGuide) => fn({ get, labGuide, pool, queries }));
 }));
 
 const ids = (rows) => rows.map((q) => q.id);
@@ -294,7 +308,7 @@ test('generating with nothing left today answers the same 402, starts no paid ca
 test('a question generated with some of the day left is served and counted like any other', { skip }, () => withApp(async ({ get, pool }) => {
     await get(`/api/questions/${B}`);
     generated = 0;
-    assert.deepEqual((await get(GENERATE)).body, { newQuestion: 'generated' });
+    assert.deepEqual((await get(GENERATE)).body, { success: true });
     assert.equal(generated, 1);
     assert.equal(await usageRows(pool), 1);
     assert.deepEqual(await recorded(pool), B_IDS, 'counted when it is sent, not when it is made');
@@ -306,12 +320,35 @@ for (const [kind, oid, paywall] of [['the paywall off', FREE, 'false'], ['an adm
     test(`generation goes ahead for ${kind}, whatever was served today`, { skip }, () => withApp(async ({ get, pool, queries }) => {
         await pool.query(`INSERT INTO daily_question_serves (user_id, served_on, question_id)
             SELECT $1, (NOW() AT TIME ZONE 'UTC')::date, UNNEST($2::int[])`, [USER_ID[oid], A_IDS.slice(0, 5)]);
-        assert.deepEqual((await get(GENERATE, oid)).body, { newQuestion: 'generated' });
+        assert.deepEqual((await get(GENERATE, oid)).body, { success: true });
         assert.equal(await usageRows(pool, oid), 1);
         // checkQuota resolves the user once; with the paywall off the route does not again.
         if (paywall === 'false') assert.equal(queries.filter((text) => /INSERT INTO users/.test(text)).length, 1);
     }, { paywall }));
 }
+
+test("a lab guide is given for the user's own serves of today, and no others", { skip }, () => withApp(async ({ labGuide, pool }) => {
+    await pool.query("UPDATE questions SET lab_guide = 'guide ' || id WHERE topic_id IN ($1, $2)", [A, B]);
+    const serve = (oid, id, daysAgo) => pool.query(`INSERT INTO daily_question_serves (user_id, served_on, question_id)
+        VALUES ($1, (NOW() AT TIME ZONE 'UTC')::date - $3::int, $2)`, [USER_ID[oid], id, daysAgo]);
+    const [yesterdays, others, today, unserved] = A_IDS;
+    await serve(FREE, yesterdays, 1);
+    await serve(OTHER, others, 0);
+    await serve(FREE, today, 0);
+
+    const ask = (questionId) => labGuide({ topicId: A, topicAnswer: 'x', questionId });
+    const given = await ask(today);
+    assert.deepEqual([given.status, given.body.data], [200, `guide ${today}`]);
+    for (const [what, id] of [['served yesterday', yesterdays], ['served to another user', others], ['not served', unserved]]) {
+        const res = await ask(id);
+        assert.deepEqual([res.status, res.body.error, res.body.served], [402, 'daily_limit_reached', 1], what);
+    }
+
+    // Without an id every question of the topic matches the answer; the served one is taken.
+    assert.equal((await labGuide({ topicId: A, topicAnswer: 'x' })).body.data, `guide ${today}`);
+    assert.equal((await labGuide({ topicId: B, topicAnswer: 'x' })).status, 402);
+    assert.deepEqual(await recorded(pool), sorted([yesterdays, today]), 'asking for a guide records nothing');
+}));
 
 // The session zones are the two furthest from UTC on each side: at any moment the date in
 // at least one of them is not the UTC date.

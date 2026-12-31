@@ -2,6 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const { askClaude, ClaudeCallError } = require('../functions/claude');
 const { fillTemplate } = require('../functions/fillTemplate');
+const { isPaywallEnabled } = require('../functions/paywallSwitch');
+const { servedToday } = require('../functions/freeQuestionLimit');
+const resolveUser = require('../middleware/resolveUser');
 const { markPaidCallStarted } = require('../middleware/paidCall');
 
 // The page stops waiting after 120 seconds.
@@ -39,6 +42,17 @@ function newLabGuide(app, pool) {
         }
 
         try {
+            // The free daily question limit (../functions/freeQuestionLimit.js): a limited
+            // user gets a guide only for a question served to them today. `today` is null
+            // for everyone else. The refusal is answered before anything is sent and before
+            // markPaidCallStarted, so it costs nothing.
+            const today = isPaywallEnabled() ? await servedToday(pool, await resolveUser(req, pool)) : null;
+            if (today && questionId !== undefined && !today.servedIds.includes(questionId)) {
+                return res.status(402).json(today.refusal);
+            }
+            // Without an id, the question is matched among the served ones only.
+            const servedOnly = today !== null && questionId === undefined;
+
             // Fetch question context from the database
             // The page sends the question's id. With it the guide belongs to that one
             // question, which the topic must serve (its own or one shared through a
@@ -77,11 +91,14 @@ function newLabGuide(app, pool) {
                 WHERE  q.topic_id      = $1
                   AND  q.correct_answer = $2
                   AND  q.deleted_at IS NULL
+                  ${servedOnly ? 'AND  q.id = ANY($3::int[])' : ''}
                 LIMIT  1`,
-                [topicId, questionId !== undefined ? questionId : topicAnswer]
+                [topicId, questionId !== undefined ? questionId : topicAnswer, ...(servedOnly ? [today.servedIds] : [])]
             );
 
             if (result.rows.length === 0) {
+                // No served question matches, whether or not another one does.
+                if (servedOnly) return res.status(402).json(today.refusal);
                 return res.status(404).json({ error: 'Topic not found' });
             }
 

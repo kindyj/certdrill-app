@@ -83,6 +83,18 @@ const refusalFor = (served, today) => ({
 });
 
 /**
+ * What a limited user has been served today. It records nothing.
+ *
+ * @returns {Promise<{servedIds:number[], refusal:object}|null>} null when the user has no
+ *   limit. `refusal` is the 402 body for a route that will not answer this request.
+ */
+async function servedToday(pool, userId) {
+    if (!(await isLimited(pool, userId))) return null;
+    const { rows: [today] } = await pool.query(SERVED_TODAY_SQL, [userId]);
+    return { servedIds: today.served_ids, refusal: refusalFor(today.served_ids.length, today) };
+}
+
+/**
  * For a route that makes a question instead of sending one. It records nothing: a new
  * question counts when a study route sends it.
  *
@@ -90,10 +102,8 @@ const refusalFor = (served, today) => ({
  *   left today, else null.
  */
 async function refusalWhenUsedUp(pool, userId) {
-    if (!(await isLimited(pool, userId))) return null;
-    const { rows: [today] } = await pool.query(SERVED_TODAY_SQL, [userId]);
-    const served = today.served_ids.length;
-    return served >= FREE_DAILY_QUESTION_LIMIT ? refusalFor(served, today) : null;
+    const today = await servedToday(pool, userId);
+    return today && today.servedIds.length >= FREE_DAILY_QUESTION_LIMIT ? today.refusal : null;
 }
 
 /**
@@ -161,6 +171,7 @@ module.exports = {
     FREE_DAILY_QUESTION_LIMIT,
     SERVE_LOCK_KEY,
     isLimited,
+    servedToday,
     refusalWhenUsedUp,
     claimServes,
     paywallStatus,

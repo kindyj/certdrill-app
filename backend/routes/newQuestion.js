@@ -39,8 +39,9 @@ function newQuestion(app, pool) {
 
         try {
             markPaidCallStarted(res);
-            const [q] = await generateQuestion(pool, req.params.topicId);
-            return res.json({ newQuestion: q.question_text });
+            await generateQuestion(pool, req.params.topicId);
+            // Nothing of the question goes back here: the page reads it from the study route.
+            return res.json({ success: true });
         } catch (err) {
             if (err.message === 'too_similar')
                 return res.json({ error: 'Question is too similar to existing questions' });

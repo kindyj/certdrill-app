@@ -51,6 +51,7 @@ const newQuestion = require('./newQuestion');
 const similarity = require('./similarity');
 const adminTopicsMerge = require('./adminTopicsMerge');
 const { PAUSE_ENV } = require('../functions/generationPause');
+const { PAYWALL_ENV } = require('../functions/paywallSwitch');
 
 // ---- stateful fake pool -------------------------------------------------------------------
 const EXISTING = { id: 9, name: 'Existing Topic', group_name: 'AWS', group_id: 2, domain_name: 'Cloud', domain_id: 1 };
@@ -63,6 +64,10 @@ const storedGuides = [];
 const pool = {
   query: async (text, params) => {
     const sql = text.replace(/\s+/g, ' ').trim();
+    // the free daily limit: a free user who has been served nothing today
+    if (/^SELECT EXISTS \( SELECT 1 FROM user_roles/i.test(sql)) return { rows: [{ unlimited: false }] };
+    if (/FROM stripe_subscriptions/i.test(sql)) return { rows: [{ subscribed: false }] };
+    if (/FROM daily_question_serves/i.test(sql)) return { rows: [{ served_ids: [], resets_at: new Date('2026-03-11T00:00:00Z') }] };
     if (/FROM user_roles/i.test(sql)) return { rows: params[0] === 'admin-user' ? [{ '?column?': 1 }] : [] };
     if (/^INSERT INTO users/i.test(sql)) {
       if (!userIds.has(params[0])) userIds.set(params[0], userIds.size + 1);
@@ -348,6 +353,25 @@ test('lab guide generation answers an unknown question with 404 before the model
   assert.equal(paid.responses - before, 0);
   assert.equal(rows('lab-404', 'lab_guide'), 0);
   assert.equal(last.remaining, String(10 - 1));
+});
+
+test('lab guide generation answers the free limit 402 before the model call, free', async () => {
+  const before = paid.responses;
+  process.env[PAYWALL_ENV] = 'true';
+  try {
+    let last;
+    for (let i = 0; i < 2; i++) {
+      last = await post('/api/labguides/chatgpt', 'lab-402', { topicAnswer: 'answer', topicId: 1, questionId: 3 });
+      assert.equal(last.status, 402);
+      assert.equal(last.body.error, 'daily_limit_reached');
+    }
+    assert.notEqual(lastLocals.paidCallStarted, true);
+    assert.equal(paid.responses - before, 0);
+    assert.equal(rows('lab-402', 'lab_guide'), 0, 'no quota row');
+    assert.equal(last.remaining, String(10 - 1), 'the limiter gave the first hit back');
+  } finally {
+    delete process.env[PAYWALL_ENV];
+  }
 });
 
 // ---- question generation ---------------------------------------------------------------------
