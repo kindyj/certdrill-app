@@ -47,6 +47,8 @@ const validityCheck = require('./functions/validityCheck');
 const { checkSchemaDrift, logSchemaDrift, listAppliedMigrations } = require('./functions/schemaDrift');
 const { isGenerationPaused, PAUSE_ENV } = require('./functions/generationPause');
 const { getScheduledDailyCap, CAP_ENV } = require('./functions/scheduledGenerationCap');
+const { isPaywallEnabled, PAYWALL_ENV } = require('./functions/paywallSwitch');
+const { FREE_DAILY_QUESTION_LIMIT } = require('./functions/freeQuestionLimit');
 const { setupDailyQuestion, generateTodayQuestion } = require('./routes/dailyQuestion');
 const checkVideoRatings = require('./functions/checkVideoRatings');
 const generateDeficitQuestion = require('./functions/generateDeficitQuestion');
@@ -128,6 +130,8 @@ app.get('/health', async (req, res) => {
             generation: isGenerationPaused() ? 'paused' : 'running',
             // The scheduled jobs' combined daily cap (functions/scheduledGenerationCap.js); null = no cap.
             scheduledDailyCap: getScheduledDailyCap(),
+            // Whether the free daily question limit applies (functions/paywallSwitch.js).
+            paywall: isPaywallEnabled() ? 'on' : 'off',
             ...(drift.status === 'drift' && { pendingMigrations: drift.pending }),
             ...(drift.status === 'unknown' && { schemaError: drift.error }),
             timestamp: new Date(),
@@ -301,6 +305,8 @@ console.log(`[startup] Question generation: ${isGenerationPaused() ? `PAUSED (${
 // And the scheduled jobs' daily cap.
 const scheduledDailyCap = getScheduledDailyCap();
 console.log(`[startup] Scheduled generation daily cap: ${scheduledDailyCap === null ? `none (${CAP_ENV} is unset)` : scheduledDailyCap}`);
+// And the paywall's.
+console.log(`[startup] Paywall: ${isPaywallEnabled() ? `ON (${PAYWALL_ENV} is set), ${FREE_DAILY_QUESTION_LIMIT} questions per UTC day for free users` : 'off'}`);
 app.listen(PORT, () => {
     console.log(`[startup] Server listening on port ${PORT} — ready`);
 });

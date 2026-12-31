@@ -32,7 +32,7 @@ function extractRoute(route) {
 }
 
 // Build a live server from the real source, with an injected pool + drift result.
-async function mount({ driftResult, poolThrows, applied = [], paused = false, scheduledDailyCap = null }) {
+async function mount({ driftResult, poolThrows, applied = [], paused = false, scheduledDailyCap = null, paywall = false }) {
     const app = express();
     const pool = {
         query: async () => {
@@ -44,12 +44,13 @@ async function mount({ driftResult, poolThrows, applied = [], paused = false, sc
     const listAppliedMigrations = async () => applied;
     const isGenerationPaused = () => paused;
     const getScheduledDailyCap = () => scheduledDailyCap;
+    const isPaywallEnabled = () => paywall;
 
     const mountRoutes = new Function(
-        'app', 'pool', 'checkSchemaDrift', 'listAppliedMigrations', 'isGenerationPaused', 'getScheduledDailyCap',
+        'app', 'pool', 'checkSchemaDrift', 'listAppliedMigrations', 'isGenerationPaused', 'getScheduledDailyCap', 'isPaywallEnabled',
         extractRoute('/health') + '\n' + extractRoute('/ready')
     );
-    mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, isGenerationPaused, getScheduledDailyCap);
+    mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, isGenerationPaused, getScheduledDailyCap, isPaywallEnabled);
 
     const server = app.listen(0);
     await new Promise(r => server.once('listening', r));
@@ -224,3 +225,16 @@ test('the cap readout sits beside the pause readout, and neither hides the other
         assert.equal(h.body.schema, 'drift');
     } finally { await s.close(); }
 });
+
+// --- The paywall switch, read back from the live route ------------------------
+
+for (const [paywall, expected] of [[true, 'on'], [false, 'off']]) {
+    test(`/health reports paywall: ${expected}`, async () => {
+        const s = await mount({ driftResult: { status: 'ok', pending: [] }, paywall });
+        try {
+            const h = await s.get('/health');
+            assert.equal(h.status, 200, 'the readout must never cost /health its 200');
+            assert.equal(h.body.paywall, expected);
+        } finally { await s.close(); }
+    });
+}

@@ -3,6 +3,7 @@ const resolveUser = require('../middleware/resolveUser');
 const fetchTopYouTubeVideo = require('../functions/callYoutube');
 const fetchTopYouTubeVideoShort = require('../functions/callYoutubeShort');
 const { scheduleOnAnswer, scheduleOnConfidence } = require('../functions/srs');
+const { isLimited, claimServes } = require('../functions/freeQuestionLimit');
 
 const getQuestionsQuery = `
 WITH last_answered AS (
@@ -68,7 +69,8 @@ ORDER BY
     COALESCE(la.last_answered_at, '1970-01-01') ASC;
 `;
 
-const getRandomQuestionsQuery = `
+// `filter` is extra SQL for the WHERE clause; none for the plain sample.
+const randomQuestionsQuery = (filter = '') => `
 WITH last_answered AS (
     SELECT
         question_id,
@@ -95,7 +97,7 @@ INNER JOIN topics  t ON q.topic_id  = t.id
 INNER JOIN groups  g ON t.group_id  = g.id
 INNER JOIN domains d ON g.domain_id = d.id
 LEFT  JOIN user_question_srs s ON s.user_id = $1 AND s.question_id = q.id
-WHERE q.deleted_at IS NULL   -- issue #61: never serve a soft-deleted question
+WHERE q.deleted_at IS NULL   -- issue #61: never serve a soft-deleted question${filter}
 ORDER BY
     -- issue #28: due & never-scheduled questions fill the LIMIT 50 sample first,
     -- so a lapsed question can no longer fall outside it. RANDOM() shuffles only
@@ -106,15 +108,50 @@ ORDER BY
 LIMIT 50
 `;
 
+const getRandomQuestionsQuery = randomQuestionsQuery();
+const getServedRandomQuestionsQuery = randomQuestionsQuery(`
+  AND q.id = ANY($2::int[])`);
+
+const idsOf = (rows) => rows.map((row) => row.id);
+
 module.exports = (pool) => {
   const router = express.Router();
+
+  // Every question a study route sends goes through these two, which apply the free daily
+  // limit (../functions/freeQuestionLimit.js). Each resolves to { questions } to send, or
+  // to { refusal }, the body of a 402, when the limit is reached and leaves nothing to
+  // send. A user without a limit gets the query's rows as they are.
+  const withinLimit = (rows, claim) => (
+    rows.length === 0 && claim.refusal.served >= claim.refusal.limit
+      ? { refusal: claim.refusal }
+      : { questions: rows }
+  );
+
+  const topicQuestions = async (userId, topicId) => {
+    const limited = await isLimited(pool, userId);
+    const { rows } = await pool.query(getQuestionsQuery, [userId, topicId]);
+    if (!limited) return { questions: rows };
+    const claim = await claimServes(pool, userId, idsOf(rows));
+    return withinLimit(rows.filter((row) => claim.servedIds.has(row.id)), claim);
+  };
+
+  const randomQuestions = async (userId) => {
+    const limited = await isLimited(pool, userId);
+    const { rows } = await pool.query(getRandomQuestionsQuery, [userId]);
+    if (!limited) return { questions: rows };
+    const claim = await claimServes(pool, userId, idsOf(rows));
+    // Asked for by id: the sample above need not hold the questions served earlier today.
+    const served = await pool.query(getServedRandomQuestionsQuery, [userId, [...claim.servedIds]]);
+    return withinLimit(served.rows, claim);
+  };
 
   // GET random questions across all topics, ordered by confidence/last answered
   router.get('/questions/random', async (req, res) => {
     try {
       const userId = await resolveUser(req, pool);
-      const result = await pool.query(getRandomQuestionsQuery, [userId]);
-      return res.json(result.rows);
+      const { questions, refusal } = await randomQuestions(userId);
+      if (refusal) return res.status(402).json(refusal);
+      return res.json(questions);
     } catch (error) {
       console.error('Error fetching random questions:', error);
       res.status(500).json({ error: 'Database query error' });
@@ -184,14 +221,15 @@ module.exports = (pool) => {
     if (isNaN(topicId)) return res.status(400).json({ error: 'Invalid topic ID' });
     try {
       const userId = await resolveUser(req, pool);
-      const [questionsResult, goalResult] = await Promise.all([
-        pool.query(getQuestionsQuery, [userId, topicId]),
+      const [{ questions, refusal }, goalResult] = await Promise.all([
+        topicQuestions(userId, topicId),
         pool.query(
           'SELECT goal_date, start_date FROM goals WHERE topic = $1 AND user_id = $2 LIMIT 1',
           [topicId, userId]
         ),
       ]);
-      return res.json({ questions: questionsResult.rows, goal: goalResult.rows[0] || {} });
+      if (refusal) return res.status(402).json(refusal);
+      return res.json({ questions, goal: goalResult.rows[0] || {} });
     } catch (error) {
       console.error('Error fetching topic study data:', error);
       res.status(500).json({ error: 'Database query error' });
@@ -204,8 +242,9 @@ module.exports = (pool) => {
     if (isNaN(topicId)) return res.status(400).json({ error: 'Invalid topic ID' });
     try {
       const userId = await resolveUser(req, pool);
-      const result = await pool.query(getQuestionsQuery, [userId, topicId]);
-      return res.json(result.rows);
+      const { questions, refusal } = await topicQuestions(userId, topicId);
+      if (refusal) return res.status(402).json(refusal);
+      return res.json(questions);
     } catch (error) {
       console.error('Error fetching questions:', error);
       res.status(500).json({ error: 'Database query error' });
