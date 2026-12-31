@@ -7,7 +7,7 @@
 // It is consulted at three layers, deliberately:
 //   1. functions/generateQuestion.js — the choke point. Every path that creates a
 //      question goes through it, including any future caller, so this is the one
-//      that actually guarantees no paid OpenAI call and no new `questions` row.
+//      that actually guarantees no paid AI call and no new `questions` row.
 //   2. The four cron entry points (generateDeficitQuestion, generateNearComplete-
 //      Question, generateLowestCountQuestion, routes/dailyQuestion.js's
 //      generateTodayQuestion) — so a paused tick logs one tidy skip line instead
@@ -22,7 +22,7 @@
 const PAUSE_ENV = 'QUESTION_GENERATION_PAUSED';
 
 // Recognised values. Anything SET but unrecognised pauses, and says so once:
-// this switch exists to stop paid OpenAI calls, so a typo ("flase", "paused",
+// this switch exists to stop paid AI calls, so a typo ("flase", "paused",
 // "yes please") must fail toward not spending money. Absent or explicitly OFF is
 // the only way to generate.
 const OFF = new Set(['', '0', 'false', 'no', 'off']);

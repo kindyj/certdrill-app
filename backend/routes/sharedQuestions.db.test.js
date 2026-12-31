@@ -10,20 +10,9 @@ const { databaseTestsSkipped, withRolledBackTransaction } = require('../function
 // The lab guide route is the only one here that calls the model, so the client is
 // replaced before the route is loaded.
 
-const prompts = [];
-class FakeOpenAI {
-    constructor() {
-        this.responses = {
-            create: async (request) => (prompts.push(request.input[0].content[0].text), {
-                model: 'fake',
-                usage: {},
-                output: [{ role: 'assistant', content: [{ type: 'output_text', text: 'NEW GUIDE' }] }],
-            }),
-        };
-    }
-}
-const openaiPath = require.resolve('openai');
-require.cache[openaiPath] = { id: openaiPath, filename: openaiPath, loaded: true, exports: FakeOpenAI };
+const { installFakeClaude, response } = require('../functions/claudeSdk.testutil');
+const claude = installFakeClaude();
+claude.reply = async () => response({ html: 'NEW GUIDE' });
 
 const makeQuestionsRouter = require('./questions');
 const makeProfileRouter = require('./profile');
@@ -240,6 +229,21 @@ test('admin: topic counts and the deficit report count live served questions', {
     assert.deepEqual([row['dbtest topic C'].current_questions, row['dbtest topic C'].deficit], [0, 20]);
 }));
 
+test('generateTodayQuestion: the picked topic comes with its deficit', { skip }, () => withApp(async ({ pool }) => {
+    await pool.query('UPDATE topics SET deleted_at = NOW() WHERE id <> $1 AND deleted_at IS NULL', [B]);
+    let picked = null;
+    const capturing = {
+        query: async (text, params) => {
+            const result = await pool.query(text, params);
+            if (!/FROM topics t/.test(text)) return result;
+            picked = result.rows;
+            throw new Error('captured');
+        },
+    };
+    await assert.rejects(require('./dailyQuestion').generateTodayQuestion(capturing), /captured/);
+    assert.deepEqual(picked, [{ id: B, deficit: 14 }]);
+}));
+
 for (const job of ['generateDeficitQuestion', 'generateNearCompleteQuestion', 'generateLowestCountQuestion']) {
     test(`${job}: candidates are ranked on live served questions`, { skip }, () => withApp(async ({ pool }) => {
         // Narrow the bank to the three test topics, then let the job pick; its
@@ -261,7 +265,7 @@ for (const job of ['generateDeficitQuestion', 'generateNearCompleteQuestion', 'g
         } finally {
             console.log = log;
         }
-        const measure = (row) => row.deficit ?? row.question_count;
+        const measure = (row) => row.question_count ?? row.deficit;
         const byId = Object.fromEntries(candidates.map((r) => [r.id, measure(r)]));
         const expected = job === 'generateLowestCountQuestion' ? { [A]: 4, [B]: 6, [C]: 0 } : { [A]: 16, [B]: 14, [C]: 20 };
         assert.deepEqual(byId, expected);
@@ -338,9 +342,10 @@ test('a soft-deleted topic keeps its own untagged questions', { skip }, () => wi
 }));
 
 test('lab guide: written from the stored answer, whatever answer the request carries', { skip }, () => withApp(async ({ post }) => {
-    prompts.length = 0;
+    claude.requests.length = 0;
     const res = await post('/api/labguides/chatgpt', LEARNER, { topicId: B, questionId: 900011, topicAnswer: 'SOMETHING ELSE' });
     assert.equal(res.status, 200);
+    const prompts = claude.prompts();
     assert.equal(prompts.length, 1);
     assert.ok(prompts[0].includes('same'));
     assert.ok(!prompts[0].includes('SOMETHING ELSE'));

@@ -12,7 +12,7 @@ function registrations() {
     const re = /cron\.schedule\(\s*'([^']+)',\s*(?:async\s*)?\(\)\s*=>\s*\{([\s\S]*?)\}\s*,\s*\{\s*timezone:\s*'UTC'\s*\}\s*\)/g;
     let m;
     while ((m = re.exec(ACTIVE))) {
-        const job = /(\w+)\((?:app, )?pool\)/.exec(m[2]);
+        const job = /(\w+)\(pool\)/.exec(m[2]);
         out.push({ schedule: m[1], job: job && job[1] });
     }
     return out;
@@ -28,8 +28,8 @@ test('server.js registers eight scheduled jobs, all in UTC', () => {
         'generateLowestCountQuestion',
         'generateNearCompleteQuestion',
         'generateTodayQuestion',
+        'runNightlyValidityChecks',
         'sendDailyReminders',
         'validateTopic',
-        'validityCheck',
     ]);
 });

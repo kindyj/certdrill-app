@@ -1,5 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
+const { STORED_ENDPOINT, REVIEWED_ENDPOINT } = require('../functions/aiJobHealth');
 const express = require('express');
 const makeAdminCostsRouter = require('./adminCosts');
 const { parseDays, DEFAULT_DAYS, MAX_DAYS } = require('./adminCosts');
@@ -68,10 +70,26 @@ test('GET /internal clamps a hostile days value before it reaches the query', as
   try {
     const res = await fetch(`${url}/api/admin/costs/internal?days=99999999999999`);
     assert.equal(res.status, 200);
-    assert.deepEqual(capture.params, [MAX_DAYS]);
+    assert.equal(capture.params[0], MAX_DAYS);
   } finally {
     server.close();
   }
+});
+
+test('GET /internal leaves out the rows that record the result of a job: they are not calls', { skip: databaseTestsSkipped() }, async () => {
+  await withRolledBackTransaction(async (pool) => {
+    await pool.query('DELETE FROM ai_usage');
+    await pool.query("INSERT INTO ai_usage (user_id, endpoint) VALUES (NULL, 'cron_daily'), (NULL, $1), (NULL, $2)", [STORED_ENDPOINT, REVIEWED_ENDPOINT]);
+    const { server, url } = await startServer(pool);
+    try {
+      const { rows } = await (await fetch(`${url}/api/admin/costs/internal`)).json();
+      // Another test file may commit usage rows of its own meanwhile.
+      const inserted = rows.filter((r) => ['cron_daily', STORED_ENDPOINT, REVIEWED_ENDPOINT].includes(r.endpoint));
+      assert.deepEqual(inserted.map((r) => [r.endpoint, r.requests]), [['cron_daily', 1]]);
+    } finally {
+      server.close();
+    }
+  });
 });
 
 test('GET /internal uses the default when days is absent', async () => {
@@ -80,7 +98,7 @@ test('GET /internal uses the default when days is absent', async () => {
   try {
     const res = await fetch(`${url}/api/admin/costs/internal`);
     assert.equal(res.status, 200);
-    assert.deepEqual(capture.params, [DEFAULT_DAYS]);
+    assert.equal(capture.params[0], DEFAULT_DAYS);
   } finally {
     server.close();
   }

@@ -1,11 +1,34 @@
 // Purpose: To generate a new topic for the user to explore
-const OpenAI = require('openai');
 const fs = require('fs');
 const path = require('path');
 const resolveUser = require('../middleware/resolveUser');
 const getEmbeddings = require('../functions/getEmbeddingsFromOpenAI');
 const cosineSimilarity = require('../functions/similarity');
+const { askClaude } = require('../functions/claude');
+const { fillTemplate } = require('../functions/fillTemplate');
+const { httpUrl } = require('../functions/httpUrl');
 const { markPaidCallStarted } = require('../middleware/paidCall');
+
+// The page stops waiting after 30 seconds, and two embeddings come after the answer.
+const DEADLINE_MS = 25 * 1000;
+
+const text = { type: ['string', 'null'] };
+const SCHEMA = {
+    type: 'object',
+    properties: {
+        officialName: text,
+        examNumber: text,
+        vendor: text,
+        upperLimitQuestions: { type: ['integer', 'null'] },
+        officialUrl: text,
+        labGuideViable: { type: ['boolean', 'null'] },
+        belongsInThisGroup: { type: ['boolean', 'null'] },
+        suggestedDomain: text,
+        suggestedGroup: text,
+    },
+    additionalProperties: false,
+};
+SCHEMA.required = Object.keys(SCHEMA.properties);
 
 // The live topic whose name is exactly $1, in the shape the 409 exact_match answer carries.
 const EXACT_TOPIC_SQL = `
@@ -95,48 +118,18 @@ function newTopic(app, pool) {
             .map(([d, gs]) => `${d}: ${gs.map(g => g.name).join(', ')}`)
             .join('\n');
 
-        const filledPrompt = promptText
-            .replace('{{topic}}', topicName)
-            .replace('{{domain}}', domainName || '')
-            .replace('{{group}}', groupName)
-            .replace('{{groupTopics}}', groupTopics)
-            .replace('{{domainsAndGroups}}', domainsAndGroups);
+        const filledPrompt = fillTemplate(promptText, {
+            topic: topicName,
+            domain: domainName,
+            group: groupName,
+            groupTopics,
+            domainsAndGroups,
+        });
 
-        async function callOpenAI() {
+        async function createTopic() {
             try {
-                const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
                 markPaidCallStarted(res);
-                const response = await openai.responses.create({
-                    model: 'gpt-5-mini',
-                    input: [
-                        {
-                            role: 'user',
-                            content: [
-                                {
-                                    type: 'input_text',
-                                    text: filledPrompt,
-                                }
-                            ]
-                        }
-                    ],
-                }, { timeout: 30000 });
-
-                console.log(JSON.stringify({
-                    type: 'ai_usage',
-                    timestamp: new Date().toISOString(),
-                    model: response.model,
-                    input_tokens: response.usage?.input_tokens,
-                    output_tokens: response.usage?.output_tokens,
-                }));
-
-                // Extract text from the Responses API output
-                const outputItem = response.output?.find(item => item.role === 'assistant');
-                const rawText = outputItem?.content?.find(c => c.type === 'output_text')?.text?.trim();
-                if (!rawText) throw new Error('Unexpected response structure from OpenAI');
-
-                // Parse the response from OpenAI
-                const parsedResponse = JSON.parse(rawText);
+                const parsedResponse = await askClaude({ caller: 'newTopic', prompt: filledPrompt, schema: SCHEMA, deadlineMs: DEADLINE_MS });
 
                 // Check if a Name was returned
                 if (!parsedResponse.officialName) {
@@ -211,7 +204,7 @@ function newTopic(app, pool) {
                 try {
                     const result = await pool.query(
                         'INSERT INTO topics (name, group_id, vendor, expected_exam_questions, examnumber, official_url, lab_guide_viable, embedding) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
-                        [parsedResponse.officialName, groupId, parsedResponse.vendor || '', parsedResponse.upperLimitQuestions ?? 50, parsedResponse.examNumber, parsedResponse.officialUrl || null, parsedResponse.labGuideViable ?? true, topicEmbedding]
+                        [parsedResponse.officialName, groupId, parsedResponse.vendor || '', parsedResponse.upperLimitQuestions ?? 50, parsedResponse.examNumber, httpUrl(parsedResponse.officialUrl), parsedResponse.labGuideViable ?? true, topicEmbedding]
                     );
 
                     // Fire-and-forget: log new topic creation for admin review
@@ -230,12 +223,11 @@ function newTopic(app, pool) {
 
             } catch (error) {
                 console.error('Error fetching topic:', error);
-                res.status(500).json({ error: 'OpenAI API error' });
+                res.status(500).json({ error: 'AI service error' });
             }
         }
 
-        // Call the OpenAI API
-        await callOpenAI();
+        await createTopic();
     });
 }
 

@@ -10,7 +10,7 @@ const { createRequire } = require('node:module');
 // server.js listens when it is loaded, so its text is run here instead, from the first
 // require to just before it listens, with the real middleware and the real routes. What
 // stands in for something outside the process: the database pool, the scheduler, the token
-// check, .env, and the Stripe, OpenAI and push clients.
+// check, .env, and the Stripe, Claude, OpenAI and push clients.
 
 const BACKEND = path.join(__dirname, '..');
 const SERVER_FILE = path.join(BACKEND, 'server.js');
@@ -23,6 +23,7 @@ const {
     installFakeStripe, withStripeEnv, makeEvent, deliver, listen,
 } = require('../routes/stripeWebhook.testutil');
 installFakeStripe();
+const { installFakeClaude, response } = require('../functions/claudeSdk.testutil');
 
 const stub = (request, exports) => {
     const file = serverRequire.resolve(request);
@@ -32,15 +33,15 @@ const stub = (request, exports) => {
 // How often each limited route's own work ran.
 const ran = { similarity: 0, moderation: 0, feedback: 0, validity: 0 };
 
+const claude = installFakeClaude();
+claude.reply = async () => {
+    ran.validity += 1;
+    return response({ Question_validity: 95, Answer_validity: 95, Explanation: '', Correct_answer: 'a', docs_url: '' });
+};
+
 class FakeOpenAI {
     constructor() {
         this.moderations = { create: async () => { ran.moderation += 1; return { results: [{ flagged: false }] }; } };
-        this.responses = {
-            create: async () => {
-                ran.validity += 1;
-                return { output: [{ role: 'assistant', content: [{ type: 'output_text', text: '{"Answer_validity": 95}' }] }] };
-            },
-        };
     }
 }
 stub('openai', Object.assign(FakeOpenAI, { default: FakeOpenAI, OpenAI: FakeOpenAI }));

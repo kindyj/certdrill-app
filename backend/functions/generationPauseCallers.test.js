@@ -20,7 +20,7 @@ require.cache[generateQuestionPath] = {
     loaded: true,
     exports: async (pool, topicId, opts) => {
         calls.push({ topicId, opts });
-        return { id: 99, question_text: 'stub question' };
+        return [{ id: 99, question_text: 'stub question' }];
     },
 };
 

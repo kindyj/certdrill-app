@@ -1,7 +1,8 @@
 const generateQuestion = require('./generateQuestion');
+const { describeAiOutage } = require('./claude');
 const { isGenerationPaused } = require('./generationPause');
 const { scheduledCapStatus, ScheduledCapReachedError, capReachedText, logScheduledSkip } = require('./scheduledGenerationCount');
-const { TOPIC_TARGET_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL, TOPIC_LIVE_QUESTION_COUNT_SQL } = require('./topicTarget');
+const { TOPIC_TARGET_SQL, TOPIC_DEFICIT_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL, TOPIC_LIVE_QUESTION_COUNT_SQL } = require('./topicTarget');
 
 let isRunning = false;
 
@@ -31,7 +32,8 @@ async function generateLowestCountQuestion(pool) {
         // Top 5 topics with the fewest questions, excluding completed topics.
         // Target semantics (including what 0 means) live in ./topicTarget.
         const { rows } = await pool.query(`
-            SELECT t.id, t.name, ${TOPIC_LIVE_QUESTION_COUNT_SQL} AS question_count
+            SELECT t.id, t.name, ${TOPIC_LIVE_QUESTION_COUNT_SQL} AS question_count,
+                   ${TOPIC_DEFICIT_SQL} AS deficit
             FROM topics t
             ${TOPIC_LIVE_QUESTIONS_JOIN_SQL}
             WHERE t.deleted_at IS NULL
@@ -49,8 +51,8 @@ async function generateLowestCountQuestion(pool) {
         // Try each candidate in lowest-count order; skip on too_similar, throw on anything else
         for (const topic of rows) {
             try {
-                await generateQuestion(pool, topic.id, { source: 'cron_lowest_count' });
-                console.log(`[lowest-count-cron] Generated question for "${topic.name}" (now ${topic.question_count + 1} questions)`);
+                const made = await generateQuestion(pool, topic.id, { source: 'cron_lowest_count', maxQuestions: topic.deficit });
+                console.log(`[lowest-count-cron] Generated ${made.length} question(s) for "${topic.name}" (now ${topic.question_count + made.length} questions)`);
                 return;
             } catch (err) {
                 // The cap filled after the check above: another job took the last
@@ -63,12 +65,9 @@ async function generateLowestCountQuestion(pool) {
                     console.log(`[lowest-count-cron] too_similar for "${topic.name}", trying next topic`);
                     continue;
                 }
-                if (err.constructor?.name === 'APIConnectionTimeoutError' || err.code === 'ETIMEDOUT') {
-                    console.warn(`[lowest-count-cron] OpenAI timeout for "${topic.name}" — skipping this run`);
-                    return;
-                }
-                if (err.status === 429 || err.status === 402 || err.status === 401 || err.status === 403) {
-                    console.warn(`[lowest-count-cron] OpenAI billing/auth error (HTTP ${err.status}) for "${topic.name}" — skipping this run`);
+                const outage = describeAiOutage(err);
+                if (outage) {
+                    console.warn(`[lowest-count-cron] ${outage} for "${topic.name}" — skipping this run`);
                     return;
                 }
                 console.error(`[lowest-count-cron] Unexpected error for "${topic.name}": ${err.message}`);

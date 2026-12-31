@@ -19,7 +19,7 @@
   "license": "UNLICENSED",
   "description": "",
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.39.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "applicationinsights": "^3.14.0",
     "axios": "^1.7.9",
     "cors": "^2.8.5",

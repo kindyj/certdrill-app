@@ -1,6 +1,21 @@
 const fs = require('fs');
 const path = require('path');
-const OpenAI = require('openai');
+const { askClaude } = require('./claude');
+const { fillTemplate } = require('./fillTemplate');
+const { httpUrl } = require('./httpUrl');
+
+const DEADLINE_MS = 120 * 1000;
+
+const SCHEMA = {
+    type: 'object',
+    properties: {
+        is_current: { type: 'boolean' },
+        reason: { type: 'string' },
+        official_url: { type: 'string' },
+    },
+    required: ['is_current', 'reason', 'official_url'],
+    additionalProperties: false,
+};
 
 let isRunning = false;
 
@@ -35,55 +50,29 @@ async function validateTopic(pool) {
         // ── AI currency + URL check ──────────────────────────────────────────
         const promptPath = path.join(__dirname, '../prompts/TopicValidityCheck.txt');
         const rawPrompt = await fs.promises.readFile(promptPath, 'utf8');
-        const prompt = rawPrompt
-            .replace('{{topic_name}}', name || '')
-            .replace('{{vendor}}', vendor || '')
-            .replace('{{examnumber}}', examnumber || '')
-            .replace('{{official_url}}', official_url || '');
+        const aiResult = await askClaude({
+            caller: 'topicCheck',
+            prompt: fillTemplate(rawPrompt, { topic_name: name, vendor, examnumber, official_url }),
+            schema: SCHEMA,
+            deadlineMs: DEADLINE_MS,
+        });
 
-        const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-        const response = await openai.responses.create({
-            model: 'gpt-5-mini',
-            input: [{ role: 'user', content: [{ type: 'input_text', text: prompt }] }],
-            reasoning: { effort: 'medium', summary: 'auto' },
-            tools: [{
-                type: 'web_search',
-                user_location: { type: 'approximate', country: 'US' },
-                search_context_size: 'medium',
-            }],
-        }, { timeout: 120000 });
-
-        const outputItem = response.output?.find(item => item.role === 'assistant');
-        const raw = outputItem?.content?.find(c => c.type === 'output_text')?.text?.trim();
-        if (!raw) throw new Error('Unexpected response structure from OpenAI');
-
-        let aiResult;
-        try {
-            aiResult = JSON.parse(raw);
-        } catch (_) {
-            console.error('[topic-validation-cron] Could not parse AI response:', raw);
-            aiResult = null;
+        if (aiResult.is_current) {
+            console.log(`[topic-validation-cron] AI says "${name}" is current: ${aiResult.reason}`);
+        } else {
+            await insertAlertIfNeeded(pool, id, name,
+                `AI flagged topic "${name}" as potentially outdated: ${aiResult.reason}`,
+                { topic_id: id, check: 'ai_currency', reason: aiResult.reason }
+            );
         }
 
-        if (aiResult) {
-            if (aiResult.is_current === false) {
-                await insertAlertIfNeeded(pool, id, name,
-                    `AI flagged topic "${name}" as potentially outdated: ${aiResult.reason}`,
-                    { topic_id: id, check: 'ai_currency', reason: aiResult.reason }
-                );
-            } else {
-                console.log(`[topic-validation-cron] AI says "${name}" is current: ${aiResult.reason}`);
-            }
-
-            // Update official_url if AI found a better or corrected one
-            const suggestedUrl = aiResult.official_url?.trim() || null;
-            if (suggestedUrl && suggestedUrl !== official_url) {
-                await pool.query('UPDATE topics SET official_url = $1 WHERE id = $2', [suggestedUrl, id]);
-                console.log(`[topic-validation-cron] Updated official_url for "${name}": ${suggestedUrl}`);
-            }
+        // Update official_url if AI found a better or corrected one
+        const suggestedUrl = httpUrl(aiResult.official_url);
+        if (suggestedUrl && suggestedUrl !== official_url) {
+            await pool.query('UPDATE topics SET official_url = $1 WHERE id = $2', [suggestedUrl, id]);
+            console.log(`[topic-validation-cron] Updated official_url for "${name}": ${suggestedUrl}`);
         }
 
-        // ── Always stamp last_validated ───────────────────────────────────────
         await pool.query(
             'UPDATE topics SET last_validated = NOW() WHERE id = $1',
             [id]

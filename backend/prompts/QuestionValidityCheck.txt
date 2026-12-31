@@ -45,7 +45,13 @@ fences, no extra text:
 }
 
 Scoring guide:
-- 90-100: Fully accurate and current
-- 70-89: Mostly accurate but minor details may be outdated or imprecise
+- 90-100: Accurate and current: the answer a well-informed examiner would mark correct
+- 70-89: Right in substance, but it states a specific detail that is outdated or wrong
 - 50-69: Partially correct; significant aspects have changed or are wrong
 - Below 50: Materially incorrect or the described feature/rule no longer exists
+
+A score below 90 withdraws the question from the site, so give one only for a specific
+error you can name in "Explanation". You see the question and its stored answer, not the
+other options. Do not lower the score because the options are missing, because the answer
+could be worded better or say more, because another answer might also be defensible, or
+because your searches were limited or found nothing.

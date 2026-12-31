@@ -32,7 +32,7 @@ function extractRoute(route) {
 }
 
 // Build a live server from the real source, with an injected pool + drift result.
-async function mount({ driftResult, poolThrows, applied = [], paused = false, scheduledDailyCap = null, paywall = false }) {
+async function mount({ driftResult, poolThrows, applied = [], paused = false, generation = 'running', review = 'running', scheduledDailyCap = null, paywall = false }) {
     const app = express();
     const pool = {
         query: async () => {
@@ -42,15 +42,16 @@ async function mount({ driftResult, poolThrows, applied = [], paused = false, sc
     };
     const checkSchemaDrift = async () => driftResult;
     const listAppliedMigrations = async () => applied;
-    const isGenerationPaused = () => paused;
+    const aiJobs = { generation: paused ? 'paused' : generation, review };
+    const readAiJobHealth = async () => aiJobs;
     const getScheduledDailyCap = () => scheduledDailyCap;
     const isPaywallEnabled = () => paywall;
 
     const mountRoutes = new Function(
-        'app', 'pool', 'checkSchemaDrift', 'listAppliedMigrations', 'isGenerationPaused', 'getScheduledDailyCap', 'isPaywallEnabled',
+        'app', 'pool', 'checkSchemaDrift', 'listAppliedMigrations', 'readAiJobHealth', 'getScheduledDailyCap', 'isPaywallEnabled',
         extractRoute('/health') + '\n' + extractRoute('/ready')
     );
-    mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, isGenerationPaused, getScheduledDailyCap, isPaywallEnabled);
+    mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, readAiJobHealth, getScheduledDailyCap, isPaywallEnabled);
 
     const server = app.listen(0);
     await new Promise(r => server.once('listening', r));
@@ -150,7 +151,7 @@ test('database unreachable: both endpoints 503', async () => {
 // delete the `generation` line from server.js and they go red.
 //
 // After a deploy, check the live readout with:
-//   curl -s https://<api-host>/health   (the body carries "generation":"paused"|"running")
+//   curl -s https://<api-host>/health   (the body carries "generation":"paused"|"running"|"stopped")
 
 test('/health reports generation: paused when the switch is on', async () => {
     const s = await mount({ driftResult: { status: 'ok', pending: [] }, paused: true });
@@ -166,6 +167,16 @@ test('/health reports generation: running when it is off', async () => {
     try {
         const h = await s.get('/health');
         assert.equal(h.body.generation, 'running');
+    } finally { await s.close(); }
+});
+
+test('/health names a scheduled AI job that has stopped, and still answers 200', async () => {
+    const s = await mount({ driftResult: { status: 'ok', pending: [] }, generation: 'stopped', review: 'stopped' });
+    try {
+        const h = await s.get('/health');
+        assert.equal(h.status, 200, 'the host probes /health: a stopped job must not restart the app');
+        assert.equal(h.body.generation, 'stopped');
+        assert.equal(h.body.review, 'stopped');
     } finally { await s.close(); }
 });
 

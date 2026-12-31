@@ -24,7 +24,7 @@ require.cache[generateQuestionPath] = {
         if (stub === 'cap-filled') throw new ScheduledCapReachedError(1, 1);
         calls.push({ topicId, opts });
         pool.addUsage(opts.source);
-        return { id: 99, question_text: 'stub question' };
+        return [{ id: 99, question_text: 'stub question' }];
     },
 };
 
@@ -84,6 +84,7 @@ for (const { name, fn, source } of JOBS) {
 
         assert.equal(calls.length, 1);
         assert.equal(calls[0].opts.source, source);
+        assert.equal(calls[0].opts.maxQuestions, TOPIC.deficit, 'asks for no more than the topic is short of');
         assert.deepEqual(countQueries(p), [], 'without a cap the job reads nothing new');
     });
 

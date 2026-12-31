@@ -3,9 +3,10 @@
 const generateQuestion = require('../functions/generateQuestion');
 const { isGenerationPaused } = require('../functions/generationPause');
 const { scheduledCapStatus, ScheduledCapReachedError, capReachedText, logScheduledSkip } = require('../functions/scheduledGenerationCount');
+const { TOPIC_DEFICIT_SQL, TOPIC_LIVE_QUESTIONS_JOIN_SQL } = require('../functions/topicTarget');
 
 /**
- * Picks a random topic and generates a new question for it.
+ * Picks a random topic and generates new questions for it.
  * Called by the midnight UTC cron job.
  *
  * The question it makes joins the bank like any other. GET /api/daily-question
@@ -26,9 +27,18 @@ async function generateTodayQuestion(pool) {
         return;
     }
 
-    const { rows } = await pool.query('SELECT id FROM topics WHERE deleted_at IS NULL ORDER BY RANDOM() LIMIT 1');
+    const { rows: [topic] } = await pool.query(`
+        SELECT t.id, ${TOPIC_DEFICIT_SQL} AS deficit
+        FROM topics t
+        ${TOPIC_LIVE_QUESTIONS_JOIN_SQL}
+        WHERE t.deleted_at IS NULL
+        GROUP BY t.id, t.expected_exam_questions
+        ORDER BY RANDOM() LIMIT 1
+    `);
+    let made;
     try {
-        await generateQuestion(pool, rows[0].id, { source: 'cron_daily' });
+        // A topic at its target still gets one question.
+        made = await generateQuestion(pool, topic.id, { source: 'cron_daily', maxQuestions: topic.deficit });
     } catch (err) {
         // Another job took the last slot after the check above.
         if (err instanceof ScheduledCapReachedError) {
@@ -37,7 +47,7 @@ async function generateTodayQuestion(pool) {
         }
         throw err;
     }
-    console.log(`Daily question generated for topic ${rows[0].id}`);
+    console.log(`[daily-question-cron] Generated ${made.length} question(s) for topic ${topic.id}`);
 }
 
 /*
