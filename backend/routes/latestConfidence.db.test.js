@@ -133,9 +133,11 @@ test('attempts count in the order they were answered, whatever order they were s
   // Answered at the same moment: the one stored later is the later one.
   await answer(Q2, rated(HIGH), at(-1, '12:00'));
   await answer(Q2, WRONG, at(-1, '12:00'));
+  await answer(Q3, WRONG, at(-1, '12:00'));
+  await answer(Q3, rated(HIGH), at(-1, '12:00'));
   const { total, previous } = await shown(A);
-  assert.equal(total, 0);
-  assert.deepEqual([previous[Q1], previous[Q2]], [0, 0]);
+  assert.equal(total, HIGH);
+  assert.deepEqual([previous[Q1], previous[Q2], previous[Q3]], [0, 0, HIGH]);
 }));
 
 test('a rating saved through the route after a lapse is the confidence shown', { skip }, () => withApp(async ({ pool, call, at, answer, shown }) => {
