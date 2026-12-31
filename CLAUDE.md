@@ -142,12 +142,12 @@ How many questions the real exam asks on the topic. The bank targets twice that.
 
 ### Rate limiting
 
-Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimiters.js`, feedback in `middleware/feedbackLimiter.js`; `middleware/checkQuota.js` adds a daily count per user on the generation routes.
+Limiters are keyed per signed-in user. The AI limiters are in `middleware/aiLimiters.js`, feedback in `middleware/feedbackLimiter.js`, checkout and portal in `middleware/stripeLimiters.js`; `middleware/checkQuota.js` adds a daily count per user on the generation routes.
 
 - **A limiter lives in `middleware/`, never inline in `server.js`.** `server.js` listens on require, so nothing defined in it can be imported by a test, and express-rate-limit reports a bad configuration with `console.error` and keeps serving.
 - **A limiter is proven only by a test that receives a 429** (`aiLimiters.test.js`, `feedbackLimiter.test.js`). "The server booted" proves nothing.
 - **Test the wiring too:** lift the literal mount line out of `server.js` at run time and run it against `app.listen(0)`, so removing the limiter from `server.js` fails the test. Run the negative half and confirm it fails.
-- **The two admin limiters are plain `rateLimit()` and keep every admitted hit,** because their paid call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
+- **The two admin limiters and the two Stripe ones are plain `rateLimit()` and keep every admitted hit,** because their outside call happens before the response. The others use `chargeUnlessFailed`, which gives a hit back only for a response of 400 or more answered before any paid call. Do not fold them together.
 - **`adminWriteLimiter` is applied inline on the one route it covers,** because a prefix mount would also cover the list route.
 
 ### Subscriptions: Stripe's webhook and `isSubscribed`
@@ -164,6 +164,12 @@ Stripe tells the app about subscriptions through `POST /api/stripe/webhook` (`ro
 - **`stripe_subscriptions` has one row per Stripe subscription,** not per user, and its `user_id` foreign key is `ON DELETE RESTRICT`: a user who holds a subscription row cannot be deleted. `current_period_end` is the latest of the subscription's items (the API versions used here carry the period on items). `cancel_at` is stored as well as `cancel_at_period_end`, because a cancellation in flexible billing mode sets only `cancel_at`.
 - **The client pins the API version the installed SDK was built for** (`STRIPE_API_VERSION`); `functions/stripeClient.test.js` fails when an SDK upgrade changes it, so the fields read are checked against Stripe's changelog before the pin moves.
 - **Tests replace the SDK with `routes/stripeWebhook.testutil.js`'s stand-in,** installed before the router is required; it keeps the SDK's own signature helpers. The SQL is tested in `routes/stripeWebhook.db.test.js`, including three tests that commit rows to get real concurrent connections: two events for one subscription, a lock wait that times out, and a burst of events whose fetch is slow while the app's pool is queried.
+- **`POST /api/stripe/checkout` and `POST /api/stripe/portal` (`routes/stripeBilling.js`) answer `{ url }`, and the browser navigates there.** A created session is not a subscription; only the webhook records one. Settings: `STRIPE_SECRET_KEY`, `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_ANNUAL` and `FRONTEND_URL`, read on every call; a missing one answers 503. The route file lists every other answer.
+- **What a session holds comes from the token and the server's settings, never from the request.** The body only names a plan. The user reference goes in both `subscription_data.metadata.user_id` and `client_reference_id`, because the webhook matches by the first and checks the second against it. Subscriptions are created only through this route.
+- **The checkout uses Managed Payments (Stripe is the merchant of record), which refuses the session parameters it controls itself,** such as `automatic_tax`, `payment_method_types` and `invoice_creation`. Check [Stripe's list](https://docs.stripe.com/payments/managed-payments/update-checkout) before adding a parameter to `functions/stripeCheckout.js`; the tests replace Stripe and would not notice.
+- **A checkout attempt is identical parameters within one 5-minute clock window,** and its idempotency key is a hash of the two, so a retry gets the session already created. Stripe repeats a key's first answer, a stored 500 or a finished session included, so keep the window short.
+- **Each checkout makes a new Stripe customer,** so a user who subscribed again has several. `stripeCustomerOf` picks the one whose subscription has not ended, then the latest period.
+- **Both routes are limited per user in `middleware/stripeLimiters.js` with plain `rateLimit()`,** so every admitted request counts and the limit bounds the calls to Stripe. Each has its own bucket, so a used-up checkout never blocks the portal, where a subscription is cancelled.
 
 ### Feedback is also the admin alert queue
 

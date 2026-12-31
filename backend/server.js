@@ -42,6 +42,7 @@ const adminOnly = require('./middleware/adminOnly');
 const checkQuota = require('./middleware/checkQuota');
 const errorHandler = require('./middleware/errorHandler');
 const { feedbackLimiter } = require('./middleware/feedbackLimiter');
+const { checkoutLimiter, portalLimiter } = require('./middleware/stripeLimiters');
 const { aiGenerationLimiter, aiLimiter, studyLimiter, adminAiLimiter } = require('./middleware/aiLimiters');
 const validityCheck = require('./functions/validityCheck');
 const { checkSchemaDrift, logSchemaDrift, listAppliedMigrations } = require('./functions/schemaDrift');
@@ -252,6 +253,9 @@ app.post('/api/comments/:questionId', aiLimiter, aiLogger);
 // POST only: the limiter applies to user submissions, not the admin GET/PATCH.
 app.post('/api/feedback', feedbackLimiter);
 
+app.post('/api/stripe/checkout', checkoutLimiter);
+app.post('/api/stripe/portal', portalLimiter);
+
 // Route mounting
 app.use('/api', require('./routes/domains')(pool));
 app.use('/api', require('./routes/groups')(pool));
@@ -261,6 +265,7 @@ app.use('/api', require('./routes/goals')(pool));
 app.use('/api', require('./routes/push')(pool));
 app.use('/api', require('./routes/profile')(pool));
 app.use('/api', require('./routes/feedback')(pool));
+app.use('/api/stripe', require('./routes/stripeBilling')(pool));
 app.use('/api', require('./routes/similarity')(pool));
 app.use('/api', require('./routes/videoRatings')(pool));
 app.use('/api', require('./routes/adminVideos')(pool));
