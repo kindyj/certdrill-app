@@ -2,6 +2,7 @@ import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
 import { useRoles } from '../context/RolesContext';
+import { readJson } from '../api/readJson';
 import { settleWrite } from '../api/settleWrite';
 import { isAllowanceSpent, isLimited, readDailyLimit } from '../api/subscription';
 import './Study.css';
@@ -329,10 +330,12 @@ function Study() {
       } else {
         alert(`Domain added: ${data.newDomain.name}`);
         setNewDomainName('');
-        authFetch(`${process.env.REACT_APP_API_URL}/api/domains`)
-          .then((res) => res.json())
+        readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/domains`))
           .then((data) => setDomains(data))
-          .catch((err) => console.error('Error refreshing domains:', err));
+          .catch((err) => {
+            console.error('Error refreshing domains:', err);
+            alert('The domain list was not refreshed. Reload the page to see the new domain.');
+          });
       }
     } catch (error) {
       console.error('Error adding domain:', error);
@@ -354,10 +357,12 @@ function Study() {
       } else {
         alert(`Group added: ${data.newGroup.name}`);
         setNewGroupName('');
-        authFetch(`${process.env.REACT_APP_API_URL}/api/groups/${selectedDomain}`)
-          .then((res) => res.json())
+        readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/groups/${selectedDomain}`))
           .then((data) => setGroups(data))
-          .catch((err) => console.error('Error refreshing groups:', err));
+          .catch((err) => {
+            console.error('Error refreshing groups:', err);
+            alert('The group list was not refreshed. Reload the page to see the new group.');
+          });
       }
     } catch (error) {
       console.error('Error adding group:', error);
@@ -446,10 +451,12 @@ function Study() {
         const newId = String(data.newTopic.id);
         setNewTopicName('');
         setNewTopicModal({ topic: data.newTopic, newId });
-        authFetch(`${process.env.REACT_APP_API_URL}/api/topics/${selectedGroup}`)
-          .then(res => res.json())
+        readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/topics/${selectedGroup}`))
           .then(refreshed => setTopics(refreshed))
-          .catch(err => console.error('Error fetching topics:', err));
+          .catch(err => {
+            console.error('Error fetching topics:', err);
+            alert('The topic list was not refreshed. Reload the page to see the new topic.');
+          });
       }
     } catch (err) {
       alert('Something went wrong: ' + err.message);
@@ -503,10 +510,12 @@ function Study() {
         const newId = String(data.newTopic.id);
         setNewTopicName('');
         setNewTopicModal({ topic: data.newTopic, newId });
-        authFetch(`${process.env.REACT_APP_API_URL}/api/topics/${suggestedGroupId}`)
-          .then(res => res.json())
+        readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/topics/${suggestedGroupId}`))
           .then(refreshed => setTopics(refreshed))
-          .catch(err => console.error('Error fetching topics:', err));
+          .catch(err => {
+            console.error('Error fetching topics:', err);
+            alert('The topic list was not refreshed. Reload the page to see the new topic.');
+          });
       }
     } catch (err) {
       alert('Something went wrong: ' + err.message);

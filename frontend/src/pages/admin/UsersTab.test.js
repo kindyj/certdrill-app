@@ -156,3 +156,11 @@ test('one role change finishing leaves another still in progress', async () => {
   await settle();
   expect(button(pat(), 'admin').disabled).toBe(false);
 });
+
+test('users the server fails to send show the load error', async () => {
+  serve({ 'GET /api/admin/users': [() => reply(500, { error: 'Failed to fetch users.' })] });
+  view = await render(<UsersTab />);
+
+  expect(text(view.container)).toBe('Failed to load users.');
+  expect(find(view.container, '.costs-error')).not.toBeNull();
+});

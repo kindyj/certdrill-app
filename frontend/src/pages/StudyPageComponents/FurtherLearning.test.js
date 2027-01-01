@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import FurtherLearning from './FurtherLearning';
 import {
-  render, click, button, find, text, reply, networkError,
+  render, click, changeValue, submit, button, find, text, reply, networkError,
 } from '../../testing/dom.testutil';
 
 const mockAuthFetch = jest.fn();
@@ -281,4 +281,83 @@ test('an un-tick the server rejects is taken back and the user is told', async (
   } finally {
     READS['GET /api/resource-completions/7'] = () => reply(200, { completions: [] });
   }
+});
+
+const serverError = () => reply(500, { error: 'Database query error' });
+
+const TICKS_NOT_LOADED = 'Your Done ticks could not be loaded.';
+const VOTES_NOT_LOADED = 'Votes not loaded';
+const COMMENTS_NOT_LOADED = 'Comments could not be loaded.';
+const NO_COMMENTS = 'No comments yet. Be the first!';
+
+function scores(container) {
+  return [...container.querySelectorAll('.further-vote-score')].map((el) => el.textContent);
+}
+
+test('votes that fail to load say so on each video, the rest of the page stays, and a vote still works', async () => {
+  serve(
+    { 'POST /api/video-ratings': [() => reply(200, { vote: 1, score: 5 })] },
+    { 'GET /api/video-ratings/7': serverError },
+  );
+  const c = await show({ ...QUESTION, short_youtube_video: 'https://www.youtube.com/watch?v=brief' });
+
+  expect(scores(c)).toEqual([VOTES_NOT_LOADED, VOTES_NOT_LOADED]);
+  expect(find(c, '.further-vote-btn.active')).toBeNull();
+  expect(c.querySelectorAll('iframe')).toHaveLength(2);
+  expect(text(c)).toContain('Port 443 is also used by QUIC.');
+  expect(text(c)).not.toContain(COMMENTS_NOT_LOADED);
+  expect(text(c)).not.toContain(TICKS_NOT_LOADED);
+
+  await click(button(c.querySelectorAll('.further-video-block')[1], '👍'));
+  expect(scores(c)).toEqual([VOTES_NOT_LOADED, '+5']);
+});
+
+test('comments that fail to load say so instead of "No comments yet", the rest of the page stays, and posting still works', async () => {
+  serve(
+    { 'POST /api/comments/7': [() => reply(201, { id: 9, user_id: 1, body: 'HTTP/3 as well.', created_at: '2026-12-03T00:00:00Z' })] },
+    { 'GET /api/comments/7': serverError },
+  );
+  const c = await show();
+
+  expect(text(c)).toContain(COMMENTS_NOT_LOADED);
+  expect(text(c)).not.toContain(NO_COMMENTS);
+  expect(scores(c)).toEqual(['0']);
+  expect(find(c, '.further-docs-link')).not.toBeNull();
+  expect(text(c)).not.toContain(TICKS_NOT_LOADED);
+
+  await changeValue(find(c, '.further-comment-input'), 'HTTP/3 as well.');
+  await submit(find(c, '.further-comment-form'));
+  expect([...c.querySelectorAll('.further-comment-body')].map((el) => el.textContent)).toEqual(['HTTP/3 as well.']);
+  // The comments already there are still missing from the list.
+  expect(text(c)).toContain(COMMENTS_NOT_LOADED);
+});
+
+test('Done ticks that fail to load say so, and the rest of the page stays', async () => {
+  serve({}, { 'GET /api/resource-completions/7': serverError });
+  const c = await show();
+
+  expect(text(c)).toContain(TICKS_NOT_LOADED);
+  expect(find(c, '.further-docs input[type="checkbox"]').checked).toBe(false);
+  expect(scores(c)).toEqual(['0']);
+  expect(text(c)).toContain('Port 443 is also used by QUIC.');
+  expect(text(c)).not.toContain(COMMENTS_NOT_LOADED);
+});
+
+test('a question whose reads all succeed shows no load failure, even after one whose reads failed', async () => {
+  let failing = true;
+  const thenGood = (body) => () => (failing ? serverError() : reply(200, body));
+  serve({}, {
+    'GET /api/video-ratings/7': thenGood({ short: { score: 0, userVote: null }, top: { score: 3, userVote: 1 } }),
+    'GET /api/comments/7': thenGood({ comments: [], viewer_user_id: 1 }),
+    'GET /api/resource-completions/7': thenGood({ completions: ['docs'] }),
+  });
+  const c = await show();
+  [TICKS_NOT_LOADED, VOTES_NOT_LOADED, COMMENTS_NOT_LOADED].forEach((message) => expect(text(c)).toContain(message));
+
+  failing = false;
+  await view.rerender(<FurtherLearning Question={{ ...QUESTION }} selectedTopic="3" />);
+  [TICKS_NOT_LOADED, VOTES_NOT_LOADED, COMMENTS_NOT_LOADED].forEach((message) => expect(text(c)).not.toContain(message));
+  expect(scores(c)).toEqual(['+3']);
+  expect(text(c)).toContain(NO_COMMENTS);
+  expect(find(c, '.further-docs input[type="checkbox"]').checked).toBe(true);
 });

@@ -4,6 +4,7 @@ import GenerateButtons from './GenerateButtons';
 import FreeTextAnswerForm from './FreeTextAnswerForm';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
 import { useRoles } from '../../context/RolesContext';
+import { readJson } from '../../api/readJson';
 import { settleWrite } from '../../api/settleWrite';
 import { isAllowanceSpent, isLimited, readDailyLimit } from '../../api/subscription';
 import UpgradePrompt from '../../components/UpgradePrompt';
@@ -25,6 +26,9 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const limited = isLimited(paywall);
   const allowanceSpent = isAllowanceSpent(paywall);
   const [loadingNext, setLoadingNext] = useState(false);
+  // The next question was asked for and did not arrive, which says nothing about whether
+  // the topic has more. Cleared when a new list or domain takes the card's place.
+  const [nextNotLoaded, setNextNotLoaded] = useState(false);
   const prefetchRef = useRef(null);
   const [currentQuestion, setRandomQuestion] = useState(null);
   const [selectedAnswer, setSelectedAnswer] = useState('');
@@ -89,6 +93,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     questionsRef.current = questions;
     prefetchRef.current = null;
     setLoadingNext(false);
+    setNextNotLoaded(false);
     if (questions && questions.length > 0) {
       setRandomQuestion(parseQuestion(questions[0]));
       setIsAnswerVisible(false);
@@ -116,7 +121,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; }
+    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); setNextNotLoaded(false); prefetchRef.current = null; }
   }, [selectedDomain]);
 
   if (!currentQuestion) {
@@ -125,6 +130,15 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         <div className="study-empty">
           <span className="study-empty-icon">⏳</span>
           <p className="study-empty-text">Loading questions…</p>
+        </div>
+      );
+    }
+    // Generate is for a topic that has run out, which is not known here, so it is not offered.
+    if (nextNotLoaded) {
+      return (
+        <div className="study-empty">
+          <span className="study-empty-icon">⚠️</span>
+          <p className="study-empty-text">The next question could not be loaded. Reload the page to try again.</p>
         </div>
       );
     }
@@ -378,12 +392,12 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
-    authFetch(url)
-      .then(res => res.json())
+    readJson(authFetch(url))
       .then(data => {
         if (!data?.[0]) return;
         prefetchRef.current = { question: prepareQuestion(data[0]), allQuestions: data };
       })
+      // Nothing was fetched ahead, so Next Question makes its own request.
       .catch(() => {});
   };
 
@@ -427,13 +441,17 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
           if (questionLoadRef.current === load) onLimitReached(limit);
           return;
         }
-        const data = await res.json();
+        const data = await readJson(res);
         onQuestionsRead?.();
         // The learner has moved to another topic: this list is not for the card any more.
         if (questionLoadRef.current !== load) return;
-        setRandomQuestion(prepareQuestion(data[0]));
+        // An empty list is not a failure: the card stays empty and the page says so.
+        if (data[0]) setRandomQuestion(prepareQuestion(data[0]));
       })
-      .catch((err) => console.error('Error fetching questions:', err))
+      .catch((err) => {
+        console.error('Error fetching questions:', err);
+        if (questionLoadRef.current === load) setNextNotLoaded(true);
+      })
       .finally(() => { if (questionLoadRef.current === load) setLoadingNext(false); });
   };
 

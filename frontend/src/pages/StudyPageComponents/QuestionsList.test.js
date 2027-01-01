@@ -1336,3 +1336,108 @@ describe('admin validity tools', () => {
     expect(text(c)).toContain('✓ Passed');
   });
 });
+
+describe('the next question does not load', () => {
+  const NOT_LOADED = 'The next question could not be loaded. Reload the page to try again.';
+  const GENERATE = '+ Generate New Question (~90s)';
+  const serverError = () => reply(500, { error: 'Database query error' });
+  const FAILURES = [['is answered 500', serverError], ['gets no response', () => networkError()]];
+
+  function expectLoadError(c) {
+    expect(text(c)).toContain(NOT_LOADED);
+    expect(text(c)).not.toContain('No questions');
+    expect(button(c, GENERATE)).toBeNull();
+  }
+
+  test.each(FAILURES)('in a topic, a request that %s says so, and does not call the topic empty or offer Generate', async (_, failure) => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }), 'GET /api/questions/3': failure });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Next Question →'));
+    expectLoadError(c);
+  });
+
+  test.each(FAILURES)('in Study Everything, a request that %s says so, and does not say there are none', async (_, failure) => {
+    serve({ 'GET /api/questions/random': failure });
+    const c = await show({ isRandomMode: true, selectedDomain: 'all', selectedTopic: '', questions: [ANSWERED] });
+    await click(button(c, 'Load More Questions'));
+    expectLoadError(c);
+  });
+
+  // Fails to load the next question, with `list` as the questions of the topic.
+  async function failNext(list) {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }), 'GET /api/questions/3': serverError });
+    const c = await show({ questions: list });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Next Question →'));
+    expectLoadError(c);
+    return c;
+  }
+
+  test('the message goes when a new list arrives', async () => {
+    const c = await failNext([QUESTION]);
+    await view.rerender(<QuestionsList {...props({ questions: [] })} />);
+    expect(text(c)).not.toContain(NOT_LOADED);
+    expect(text(c)).toContain('No questions yet for this topic.');
+    expect(button(c, GENERATE)).not.toBeNull();
+  });
+
+  test('the message goes when the domain changes, before its questions arrive', async () => {
+    const list = [QUESTION];
+    const c = await failNext(list);
+    await view.rerender(<QuestionsList {...props({ questions: list, selectedDomain: '2', selectedTopic: '' })} />);
+    expect(text(c)).not.toContain(NOT_LOADED);
+  });
+
+  test('a request that fails after another topic is chosen is not reported on that topic', async () => {
+    const late = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }),
+      'GET /api/questions/3': [serverError, serverError, () => late.promise],
+    });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Next Question →'));
+    await view.rerender(<QuestionsList {...props({ questions: [], selectedTopic: '4' })} />);
+
+    late.reject(new TypeError('Failed to fetch'));
+    await settle();
+    expect(text(c)).not.toContain(NOT_LOADED);
+    expect(text(c)).toContain('No questions yet for this topic.');
+  });
+
+  test('an answer with no questions in it is not a failure: the topic is empty and Generate is offered', async () => {
+    serve({ 'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }), 'GET /api/questions/3': () => reply(200, []) });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('No questions yet for this topic.');
+    expect(text(c)).not.toContain(NOT_LOADED);
+    expect(button(c, GENERATE)).not.toBeNull();
+  });
+
+  test('a question fetched ahead with an error status is not used, and Next Question asks again', async () => {
+    const THIRD = { ...QUESTION, id: 8, question_text: 'Which port does DNS use by default?' };
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }),
+      'GET /api/questions/3': [
+        serverError,
+        () => reply(500, [OTHER_QUESTION]),
+        () => reply(200, [THIRD]),
+      ],
+    });
+    const c = await show();
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    expect(count('GET /api/questions/3')).toBe(2);
+    expect(text(c)).not.toContain(NOT_LOADED);
+
+    await click(button(c, 'Next Question →'));
+    expect(text(c)).toContain('Which port does DNS use by default?');
+    expect(count('GET /api/questions/3')).toBe(3);
+  });
+});

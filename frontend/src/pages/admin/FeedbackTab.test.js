@@ -161,3 +161,14 @@ test('a status change that saves after a failed one clears the old message', asy
   expect(text(c)).not.toContain('Video scored -10.');
   expect(text(c)).not.toContain('The status was not saved.');
 });
+
+test('feedback the server fails to send shows the load error, not an empty page', async () => {
+  serve({ 'GET /api/feedback': [() => reply(500, { error: 'Database query error' })] });
+  view = await render(<FeedbackTab />);
+  const c = view.container;
+
+  expect(find(c, '.fa-error').textContent).toBe('Failed to load feedback.');
+  expect(find(c, '.fa-loading')).toBeNull();
+  expect(text(c)).not.toContain('No feedback submitted yet.');
+  expect(find(c, 'table')).toBeNull();
+});
