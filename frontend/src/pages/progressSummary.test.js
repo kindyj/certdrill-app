@@ -83,3 +83,8 @@ test('confidence that fell is reported as down', () => {
 test('an empty series', () => {
   expect(summarize([])).toBe('No history in this period.');
 });
+
+test('an accuracy of 0% is an answer, not the lack of one', () => {
+  expect(summarize(series({ accuracy: { 0: 0 } })))
+    .toBe('Accuracy 0%, unchanged since Nov 21. Confidence 0 points, unchanged since Nov 21.');
+});

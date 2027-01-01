@@ -42,7 +42,7 @@ A pull request merges when four required checks are green: **`secret-scan`, `bac
 - **`schema-drift` fails a branch whose `backend/migrations/` is ahead of production.** It reads `GET /ready` on the live app, needs no secret, and fails closed when it cannot read the answer. It blocks every pull request while any migration is unapplied.
 - **The npm-audit gates fail only on high or critical advisories that have a non-breaking fix.** Never weaken the gate to clear a failure. Check a fix with the gate's own filter from `ci.yml` (`severity` plus `fixAvailable === true` over `npm audit --json`), not by reading `npm audit`'s summary.
 - **When `npm audit fix` stops with `ERESOLVE` naming react and msal, add an `overrides` entry in `frontend/package.json`** (it already carries some), then `npm install --legacy-peer-deps`. The conflict is `@azure/msal-react` peering on an older react, the same one `npm ci --legacy-peer-deps` works around in CI; it only blocks the tree rewrite.
-- **CI never builds or tests the frontend.** Run `npm run build` in `frontend/` before merging a frontend change. The backend has tests (`npm test` in `backend/`).
+- **CI never builds or tests the frontend.** Run `npm run build` in `frontend/` before merging a frontend change. The frontend has jest tests, which run with `CI=true npx react-scripts test --watchAll=false` in `frontend/`. The backend has tests (`npm test` in `backend/`).
 - **A deploy takes about two minutes to serve new code** after the workflow reports success. Poll for a marker in a response instead of trusting the workflow's conclusion.
 
 ## Architecture
