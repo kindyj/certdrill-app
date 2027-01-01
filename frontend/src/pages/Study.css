@@ -321,14 +321,14 @@
     color: var(--color-accent);
 }
 
-/* Free questions left today, for users with a daily limit */
-.study-questions-left {
+/* Free questions used today, for users with a daily limit */
+.study-questions-used {
     font-size: 14px;
     color: var(--color-text-muted);
     margin: 0 64px 20px 0;
 }
 
-.study-questions-left strong {
+.study-questions-used strong {
     color: var(--color-text);
     font-weight: 600;
 }
