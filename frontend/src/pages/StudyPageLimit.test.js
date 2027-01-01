@@ -10,7 +10,17 @@ import {
 const mockAuthFetch = jest.fn();
 jest.mock('../hooks/useAuthFetch', () => ({ useAuthFetch: () => ({ authFetch: mockAuthFetch }) }));
 let mockMe;
-jest.mock('../context/RolesContext', () => ({ useRoles: () => mockMe }));
+const mockReaders = new Set();
+jest.mock('../context/RolesContext', () => ({
+  useRoles: () => {
+    const { useEffect, useReducer } = require('react');
+    const [, renderAgain] = useReducer((n) => n + 1, 0);
+    useEffect(() => { mockReaders.add(renderAgain); return () => mockReaders.delete(renderAgain); }, []);
+    return mockMe;
+  },
+}));
+// What the context does when GET /api/me has been read again.
+const meReadAgain = (me) => { mockMe = { ...mockMe, ...me }; mockReaders.forEach((renderAgain) => renderAgain()); };
 jest.mock('./StudyPageComponents/FurtherLearning', () => () => null);
 jest.mock('react-router', () => ({
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
@@ -29,6 +39,7 @@ const question = (id) => ({
   last_confidence: 0,
   last_answered_at: '1970-01-01T00:00:00Z',
 });
+const answeredToday = (id) => ({ ...question(id), last_answered_at: new Date().toISOString() });
 const LIMIT_BODY = { error: 'daily_limit_reached', limit: 5, served: 5, resetsAt: '2027-01-01T00:00:00Z' };
 const ON = { enabled: true, limit: 5, served: 2, unlimited: false };
 
@@ -67,7 +78,7 @@ async function answerCurrent(c) {
 }
 
 const questionReads = () => calls.filter((key) => /^GET \/api\/questions\//.test(key));
-const left = (c) => find(c, '.study-questions-left')?.textContent ?? null;
+const used = (c) => find(c, '.study-questions-used')?.textContent ?? null;
 
 beforeEach(() => {
   calls = [];
@@ -92,7 +103,7 @@ test('a 402 for the topic shows the upgrade prompt, not an error or an empty top
   expect(text(c)).not.toContain('No questions yet');
   // The answer said nothing about a goal, so the page does not claim there is none.
   expect(text(c)).not.toContain('Set exam goal date');
-  expect(left(c)).toBeNull();
+  expect(used(c)).toBeNull();
   expect(alerts(c)).toEqual([]);
   expect(find(c, '.study-page').className).toContain('study-page--limited');
   expect(logged).not.toHaveBeenCalled();
@@ -104,45 +115,55 @@ test('a 402 for Study Everything shows the prompt', async () => {
   expect(text(c)).toContain("You have used today's 5 free questions");
 });
 
-test('a limited user is shown every question already sent before more are asked for, then the prompt', async () => {
-  serve({
-    'GET /api/questions/3/with-goal': [() => reply(200, { questions: [question(1), question(2)], goal: {} })],
-    'GET /api/questions/3': [() => reply(402, LIMIT_BODY)],
-  });
-  const c = await show({ paywall: { ...ON, served: 5 } });
-  expect(text(c)).toContain('Question number 1?');
-  expect(left(c)).toBe('1 of 5 free questions left today');
-  expect(mockMe.refresh).toHaveBeenCalled();
+const GENERATE = '+ Generate New Question (~90s)';
+const withGoal = (questions, goal = {}) => () => reply(200, { questions, goal });
 
+test('a limited user is asked one question at a time, and the next is requested only by Next Question', async () => {
+  // The server's count of the day. Reading it again after each question is what moves the
+  // count on the page.
+  let served = 3;
+  const send = (answer) => () => { served += 1; return answer(); };
+  serve({
+    'GET /api/questions/3/with-goal': [send(withGoal([question(1)]))],
+    'GET /api/questions/3': [send(() => reply(200, [question(2)])), () => reply(402, LIMIT_BODY)],
+  });
+  const showing = show({ paywall: { ...ON, served } });
+  mockMe.refresh.mockImplementation(() => meReadAgain({ paywall: { ...ON, served } }));
+  const c = await showing;
+  expect(text(c)).toContain('Question number 1?');
+  expect(used(c)).toBe('4 of 5 used today');
   await answerCurrent(c);
+  expect(used(c)).toBe('4 of 5 used today');
   expect(questionReads()).toEqual(['GET /api/questions/3/with-goal']);
+
   await click(button(c, 'Next Question →'));
   expect(text(c)).toContain('Question number 2?');
-  expect(left(c)).toBe('0 of 5 free questions left today');
-
+  expect(questionReads()).toEqual(['GET /api/questions/3/with-goal', 'GET /api/questions/3']);
+  expect(used(c)).toBe('5 of 5 used today');
+  expect(text(c)).not.toContain("You have used today's");
   await answerCurrent(c);
   expect(text(c)).toContain('Because.');
-  await click(button(c, 'Next Question →'));
-  expect(questionReads()).toEqual(['GET /api/questions/3/with-goal', 'GET /api/questions/3']);
   expect(text(c)).toContain("You have used today's 5 free questions");
+  expect(questionReads()).toHaveLength(2);
+
+  await click(button(c, 'Next Question →'));
+  expect(questionReads()).toHaveLength(3);
+  expect(text(c)).toContain("You have used today's 5 free questions");
+  expect(used(c)).toBeNull();
   // The button that had focus is gone; the prompt's heading takes it, so it is read out.
   expect(document.activeElement).toBe(find(c, '#upgrade-prompt-title'));
   expect(logged).not.toHaveBeenCalled();
 });
 
-const GENERATE = '+ Generate New Question (~90s)';
-const withGoal = (questions, goal = {}) => () => reply(200, { questions, goal });
-
 test("the day's last answer offers a plan under the explanation, and never Generate", async () => {
   serve({
-    'GET /api/questions/3/with-goal': [withGoal([question(1), question(2)])],
-    // The server sends questions already sent today again, without counting them.
-    'GET /api/questions/3': [() => reply(200, [question(1), question(2)])],
+    'GET /api/questions/3/with-goal': [withGoal([question(5)])],
+    // The server sends a question of today again, without counting it.
+    'GET /api/questions/3': [() => reply(200, [answeredToday(1)])],
   });
   const c = await show({ paywall: { ...ON, served: 5 } });
-  await answerCurrent(c);
+  expect(text(c)).toContain('Question number 5?');
   expect(text(c)).not.toContain("You have used today's");
-  await click(button(c, 'Next Question →'));
   await answerCurrent(c);
   expect(text(c)).toContain('Because.');
   expect(text(c)).toContain("You have used today's 5 free questions");
@@ -152,7 +173,9 @@ test("the day's last answer offers a plan under the explanation, and never Gener
 
   await click(button(c, 'Next Question →'));
   expect(text(c)).toContain('Question number 1?');
-  expect(left(c)).toBe('0 of 5 free questions left today');
+  expect(text(c)).toContain("You have used today's 5 free questions");
+  expect(button(c, GENERATE)).toBeNull();
+  expect(used(c)).toBe('5 of 5 used today');
 });
 
 test('an empty topic offers a plan instead of Generate once nothing is left today', async () => {
@@ -162,27 +185,52 @@ test('an empty topic offers a plan instead of Generate once nothing is left toda
   expect(button(c, GENERATE)).toBeNull();
 });
 
-test('with allowance left, a limited user who has answered everything is still offered Generate', async () => {
-  serve({ 'GET /api/questions/3/with-goal': [withGoal([question(1)])] });
+test('an empty topic offers Generate while some of the day is left', async () => {
+  serve({ 'GET /api/questions/3/with-goal': [withGoal([])] });
   const c = await show({ paywall: ON });
+  expect(button(c, GENERATE)).not.toBeNull();
+  expect(text(c)).not.toContain("You have used today's");
+});
+
+test('Generate is offered to a limited user only once the topic has nothing new today', async () => {
+  const yesterday = new Date(Date.now() - 86400000).toISOString();
+  serve({
+    'GET /api/questions/3/with-goal': [withGoal([question(1)])],
+    'GET /api/questions/3': [
+      () => reply(200, [{ ...question(2), last_answered_at: yesterday }]),
+      () => reply(200, [answeredToday(1)]),
+    ],
+  });
+  const c = await show({ paywall: ON });
+  await answerCurrent(c);
+  expect(button(c, GENERATE)).toBeNull();
+  await click(button(c, 'Next Question →'));
+  expect(text(c)).toContain('Question number 2?');
+  expect(button(c, GENERATE)).toBeNull();
+  await answerCurrent(c);
+  expect(button(c, GENERATE)).toBeNull();
+
+  // The server sends one already answered today only when it has no new one.
+  await click(button(c, 'Next Question →'));
+  expect(text(c)).toContain('Question number 1?');
+  expect(button(c, GENERATE)).not.toBeNull();
   await answerCurrent(c);
   expect(button(c, GENERATE)).not.toBeNull();
   expect(text(c)).not.toContain("You have used today's");
 });
 
-test.each([
-  ['allowance left', 3, '3 of 5 free questions left today'],
-  ['the allowance spent', 5, '1 of 5 free questions left today'],
-])('a reload with %s shows the questions sent again and counts only the new one', async (_, served, count) => {
-  const again = { ...question(1), last_answered_at: new Date().toISOString() };
-  serve({ 'GET /api/questions/3/with-goal': [withGoal([question(2), question(6), again])] });
-  const c = await show({ paywall: { ...ON, served } });
+test('in Study Everything a limited user moves on with Next Question alone', async () => {
+  serve({ 'GET /api/questions/random': [() => reply(200, [question(1)]), () => reply(200, [question(2)])] });
+  const c = await show({ paywall: ON, domain: 'all' });
+  await answerCurrent(c);
+  expect(questionReads()).toHaveLength(1);
+  expect(button(c, 'Load More Questions')).toBeNull();
+  await click(button(c, 'Next Question →'));
   expect(text(c)).toContain('Question number 2?');
-  expect(text(c)).not.toContain("You have used today's");
-  expect(left(c)).toBe(count);
+  expect(questionReads()).toEqual(['GET /api/questions/random', 'GET /api/questions/random']);
 });
 
-test('totals counted from a cut list are not shown to a limited user', async () => {
+test('totals counted from the list are not shown to a limited user', async () => {
   const goal = { goal_date: '2027-03-01T00:00:00.000Z', start_date: '2026-12-01T00:00:00.000Z' };
   serve({ 'GET /api/questions/3/with-goal': [withGoal([question(1)], goal), withGoal([question(1)], goal)] });
   let c = await show({ paywall: ON });
@@ -201,7 +249,8 @@ async function leaveWhileNextLoads(paywall, answer) {
   serve({
     'GET /api/questions/3/with-goal': [withGoal([question(1)])],
     'GET /api/questions/3': [() => late.promise],
-    'GET /api/questions/4/with-goal': [withGoal([question(41), question(42)])],
+    'GET /api/questions/4/with-goal': [withGoal([question(41)])],
+    'GET /api/questions/4': [() => reply(200, [question(42)])],
   });
   const c = await show({ paywall });
   await answerCurrent(c);
@@ -213,8 +262,8 @@ async function leaveWhileNextLoads(paywall, answer) {
   return c;
 }
 
-test('a late list for the topic that was left does not replace the new topic or its waiting questions', async () => {
-  const c = await leaveWhileNextLoads(ON, reply(200, [question(31), question(32)]));
+test('a late question for the topic that was left does not replace the new topic', async () => {
+  const c = await leaveWhileNextLoads(ON, reply(200, [question(31)]));
   expect(text(c)).toContain('Question number 41?');
   await answerCurrent(c);
   await click(button(c, 'Next Question →'));
@@ -249,7 +298,7 @@ test.each([
     'GET /api/questions/3': [() => reply(200, [question(8)]), () => reply(200, [question(9)])],
   });
   const c = await show({ paywall });
-  expect(left(c)).toBeNull();
+  expect(used(c)).toBeNull();
   expect(find(c, '.study-page').className).toBe('study-page');
   await answerCurrent(c);
   expect(questionReads()).toHaveLength(3);
