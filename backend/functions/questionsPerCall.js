@@ -11,7 +11,7 @@
 // most the cap times this. A user's own Generate request always asks for one question.
 
 const PER_CALL_ENV = 'SCHEDULED_QUESTIONS_PER_CALL';
-const DEFAULT_PER_CALL = 3;
+const DEFAULT_PER_CALL = 5;
 const MAX_PER_CALL = 10;
 
 const warnedFor = new Set();
