@@ -4,10 +4,15 @@
 // isLimited() answers false without a query, and nothing here is counted or written.
 //
 // WHAT IS COUNTED. Distinct questions sent to the user since 00:00 UTC, one
-// daily_question_serves row each. The study routes answer with a list, and every
-// question in it carries its answer, so every question in the list counts when the list
-// is sent, answered or not. A question already served today is served again without
-// counting again: a page reload, or a failed question coming back, uses nothing.
+// daily_question_serves row each. A question carries its answer, so it counts when it is
+// sent, answered or not. A question already served today is served again without counting
+// again: a page reload, or a question going round again, uses nothing.
+//
+// WHICH QUESTION. A study route sends a limited user one question per request, or none.
+// claimQuestion() chooses it, in this order:
+//   1. one served today that the user has not answered today;
+//   2. while the day has room, the first in study order not served today, which counts;
+//   3. one served today, the one whose last answer is the longest ago.
 //
 // WHO HAS NO LIMIT. The admin and beta_tester roles (user_roles), and subscribers
 // (isSubscribed). Nothing is recorded for them.
@@ -17,11 +22,10 @@
 // exempt, so they are not served without a limit. Roles are read first, so an admin or a
 // beta tester does not depend on the subscription lookup.
 //
-// THE CLAIM. A route claims the questions it is about to send, then sends only what the
-// claim allows. The claim counts and records in one transaction that holds a lock on the
-// user, so requests that arrive together cannot be allowed more than the limit between
-// them. The day is the UTC date by the database's clock, for the count, the rows and the
-// reset time alike.
+// THE CLAIM. The choice, the count and the record are one transaction that holds a lock on
+// the user, so requests that arrive together are sent the same question, and cannot be
+// allowed more than the limit between them. The day is the UTC date by the database's
+// clock, for the count, the rows, the answers and the reset time alike.
 
 const { isPaywallEnabled } = require('./paywallSwitch');
 const { isSubscribed } = require('./stripeSubscriptions');
@@ -39,17 +43,27 @@ const HAS_UNLIMITED_ROLE_SQL = `
 const UTC_TODAY = "(NOW() AT TIME ZONE 'UTC')::date";
 
 // Always one row. NOW() is the transaction's start, so inside the claim this and the
-// insert below agree on the day.
+// statements below agree on the day. The ids are in a fixed order, so that of several
+// unanswered questions every claim chooses the same one.
 const SERVED_TODAY_SQL = `
     SELECT ARRAY(
                SELECT question_id FROM daily_question_serves
                WHERE user_id = $1 AND served_on = ${UTC_TODAY}
+               ORDER BY question_id DESC
            ) AS served_ids,
            (${UTC_TODAY} + 1)::timestamp AT TIME ZONE 'UTC' AS resets_at`;
 
-const RECORD_SERVES_SQL = `
+// Which of these questions the user has answered today, the one whose last answer is the
+// longest ago first. answered_at is a timestamp without time zone holding UTC.
+const ANSWERED_TODAY_SQL = `
+    SELECT question_id FROM user_answers
+    WHERE user_id = $1 AND question_id = ANY($2::int[]) AND answered_at >= ${UTC_TODAY}
+    GROUP BY question_id
+    ORDER BY MAX(answered_at)`;
+
+const RECORD_SERVE_SQL = `
     INSERT INTO daily_question_serves (user_id, served_on, question_id)
-    SELECT $1, ${UTC_TODAY}, UNNEST($2::int[])`;
+    VALUES ($1, ${UTC_TODAY}, $2)`;
 
 // pg_advisory_xact_lock(int4, int4), keyed by the user. The first key keeps these locks
 // apart from the other advisory locks; CLAUDE.md lists the keys in use.
@@ -107,16 +121,16 @@ async function refusalWhenUsedUp(pool, userId) {
 }
 
 /**
- * Records the questions a limited user is about to be sent.
+ * Chooses the one question a limited user is sent (WHICH QUESTION, above) and records it.
  *
- * @param {number[]} candidateIds - distinct question ids the route could send, in the
- *   order it would serve them. While the day has room, the first ones not yet served
- *   today are taken.
- * @returns {Promise<{servedIds:Set<number>, refusal:object}>} every question served to
- *   the user today, this claim included: the route may send these and no others.
- *   `refusal` is the 402 body for when it then has nothing to send.
+ * @param {number[]} candidateIds - the ids of every question the route could send, in
+ *   study order. Not a sample: a question served today that is missing here is not sent
+ *   again.
+ * @returns {Promise<{questionId:number|null, refusal:object|null}>} the route may send this
+ *   question and no other. `refusal` is the 402 body, set when there is no question to send
+ *   because the limit is reached. Both are null when the route has nothing to offer.
  */
-async function claimServes(pool, userId, candidateIds) {
+async function claimQuestion(pool, userId, candidateIds) {
     const client = await pool.connect();
     const detachErrorListener = listenForClientErrors(client, 'free-limit');
     let claim;
@@ -129,14 +143,26 @@ async function claimServes(pool, userId, candidateIds) {
         await client.query(LOCK_USER_SQL, [SERVE_LOCK_KEY, userId]);
         const { rows: [today] } = await client.query(SERVED_TODAY_SQL, [userId]);
 
-        const servedIds = new Set(today.served_ids);
-        const room = Math.max(0, FREE_DAILY_QUESTION_LIMIT - servedIds.size);
-        const newIds = candidateIds.filter((id) => !servedIds.has(id)).slice(0, room);
-        if (newIds.length) await client.query(RECORD_SERVES_SQL, [userId, newIds]);
+        const servedIds = today.served_ids;
+        const { rows: answered } = await client.query(ANSWERED_TODAY_SQL, [userId, servedIds]);
+        const answeredIds = answered.map((row) => row.question_id);
+
+        const canSend = new Set(candidateIds);
+        const hasRoom = servedIds.length < FREE_DAILY_QUESTION_LIMIT;
+        const unanswered = servedIds.find((id) => canSend.has(id) && !answeredIds.includes(id));
+        const unserved = hasRoom ? candidateIds.find((id) => !servedIds.includes(id)) : undefined;
+        const answeredLongestAgo = answeredIds.find((id) => canSend.has(id));
+
+        const questionId = unanswered ?? unserved ?? answeredLongestAgo ?? null;
+        if (questionId !== null && !servedIds.includes(questionId)) {
+            await client.query(RECORD_SERVE_SQL, [userId, questionId]);
+        }
         await client.query('COMMIT');
 
-        for (const id of newIds) servedIds.add(id);
-        claim = { servedIds, refusal: refusalFor(servedIds.size, today) };
+        claim = {
+            questionId,
+            refusal: questionId === null && !hasRoom ? refusalFor(servedIds.length, today) : null,
+        };
     } catch (err) {
         // Releasing with the error discards the connection, which ends its transaction. A
         // connection that can still roll back is kept.
@@ -173,6 +199,6 @@ module.exports = {
     isLimited,
     servedToday,
     refusalWhenUsedUp,
-    claimServes,
+    claimQuestion,
     paywallStatus,
 };
