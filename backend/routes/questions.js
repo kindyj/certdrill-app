@@ -4,7 +4,7 @@ const fetchTopYouTubeVideo = require('../functions/callYoutube');
 const fetchTopYouTubeVideoShort = require('../functions/callYoutubeShort');
 const { scheduleOnAnswer, scheduleOnConfidence } = require('../functions/srs');
 const { latestConfidence } = require('../functions/latestConfidence');
-const { isLimited, claimServes } = require('../functions/freeQuestionLimit');
+const { isLimited, claimQuestion } = require('../functions/freeQuestionLimit');
 
 // Both study queries return `last_confidence`, the learner's latest confidence in the
 // question (functions/latestConfidence.js), for display: Study's "Previous" label and
@@ -80,8 +80,14 @@ ORDER BY
     COALESCE(la.last_answered_at, '1970-01-01') ASC;
 `;
 
-// `filter` is extra SQL for the WHERE clause; none for the plain sample.
-const randomQuestionsQuery = (filter = '') => `
+// Study Everything mixes topics, so each question also names where it is from.
+const RANDOM_QUESTION_COLUMNS = `${STUDY_QUESTION_COLUMNS},
+    t.name            AS topic_name,
+    g.name            AS group_name,
+    d.name            AS domain_name`;
+
+// `filter` is extra SQL for the WHERE clause.
+const randomQuestionsQuery = ({ columns = RANDOM_QUESTION_COLUMNS, filter = '', limit = '' }) => `
 WITH last_answered AS (
     SELECT
         question_id,
@@ -92,11 +98,7 @@ WITH last_answered AS (
     WHERE user_id = $1
     GROUP BY question_id
 )
-SELECT${STUDY_QUESTION_COLUMNS},
-    -- Study Everything mixes topics, so each question also names where it is from.
-    t.name            AS topic_name,
-    g.name            AS group_name,
-    d.name            AS domain_name
+SELECT${columns}
 FROM questions q
 LEFT  JOIN last_answered la ON q.id = la.question_id
 INNER JOIN topics  t ON q.topic_id  = t.id
@@ -110,13 +112,17 @@ ORDER BY
     -- within a band and best_confidence.
     (s.next_review_at IS NULL OR s.next_review_at <= NOW()) DESC,
     COALESCE(la.best_confidence, 0) ASC,
-    RANDOM()
-LIMIT 50
+    RANDOM()${limit}
 `;
 
-const getRandomQuestionsQuery = randomQuestionsQuery();
-const getServedRandomQuestionsQuery = randomQuestionsQuery(`
-  AND q.id = ANY($2::int[])`);
+const getRandomQuestionsQuery = randomQuestionsQuery({ limit: `
+LIMIT 50` });
+// For a user with a daily limit: every question Study Everything could send, in order, and
+// then the one chosen from them.
+const getRandomQuestionIdsQuery = randomQuestionsQuery({ columns: `
+    q.id` });
+const getRandomQuestionByIdQuery = randomQuestionsQuery({ filter: `
+  AND q.id = $2` });
 
 const idsOf = (rows) => rows.map((row) => row.id);
 
@@ -126,29 +132,25 @@ module.exports = (pool) => {
   // Every question a study route sends goes through these two, which apply the free daily
   // limit (../functions/freeQuestionLimit.js). Each resolves to { questions } to send, or
   // to { refusal }, the body of a 402, when the limit is reached and leaves nothing to
-  // send. A user without a limit gets the query's rows as they are.
-  const withinLimit = (rows, claim) => (
-    rows.length === 0 && claim.refusal.served >= claim.refusal.limit
-      ? { refusal: claim.refusal }
-      : { questions: rows }
-  );
-
+  // send. A user without a limit gets the query's rows as they are; a limited user gets a
+  // list of at most one.
   const topicQuestions = async (userId, topicId) => {
     const limited = await isLimited(pool, userId);
     const { rows } = await pool.query(getQuestionsQuery, [userId, topicId]);
     if (!limited) return { questions: rows };
-    const claim = await claimServes(pool, userId, idsOf(rows));
-    return withinLimit(rows.filter((row) => claim.servedIds.has(row.id)), claim);
+    const { questionId, refusal } = await claimQuestion(pool, userId, idsOf(rows));
+    return { refusal, questions: rows.filter((row) => row.id === questionId) };
   };
 
   const randomQuestions = async (userId) => {
-    const limited = await isLimited(pool, userId);
-    const { rows } = await pool.query(getRandomQuestionsQuery, [userId]);
-    if (!limited) return { questions: rows };
-    const claim = await claimServes(pool, userId, idsOf(rows));
-    // Asked for by id: the sample above need not hold the questions served earlier today.
-    const served = await pool.query(getServedRandomQuestionsQuery, [userId, [...claim.servedIds]]);
-    return withinLimit(served.rows, claim);
+    if (!(await isLimited(pool, userId))) {
+      const { rows } = await pool.query(getRandomQuestionsQuery, [userId]);
+      return { questions: rows };
+    }
+    const candidates = await pool.query(getRandomQuestionIdsQuery, [userId]);
+    const { questionId, refusal } = await claimQuestion(pool, userId, idsOf(candidates.rows));
+    const { rows } = await pool.query(getRandomQuestionByIdQuery, [userId, questionId]);
+    return { refusal, questions: rows };
   };
 
   // GET random questions across all topics, ordered by confidence/last answered
