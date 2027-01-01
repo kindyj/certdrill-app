@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Tests for the issue #95 cache guard on POST /questions/:questionId/fetch-youtube.
 //
@@ -104,8 +105,7 @@ async function startServer(pool) {
   app.use(express.json());
   app.use((req, _res, next) => { req.auth = { oid: 'user-oid-1' }; next(); }); // stands in for middleware/auth
   app.use('/api', makeQuestions(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 

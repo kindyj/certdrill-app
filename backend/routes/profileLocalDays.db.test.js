@@ -4,6 +4,7 @@ const express = require('express');
 const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
 const makeProfileRouter = require('./profile');
 const makeMeRouter = require('./me');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // The Profile page's days are the user's local days, in the time zone saved on the
 // user, and UTC days for a user with none saved. These run the real routes against
@@ -57,7 +58,7 @@ async function withApp(fn) {
     app.use((req, _res, next) => { req.auth = { oid: req.headers['x-oid'] }; next(); });
     app.use('/api', makeProfileRouter(pool));
     app.use('/api', makeMeRouter(pool));
-    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const server = await listenForFetch(app, '127.0.0.1');
     const base = `http://127.0.0.1:${server.address().port}`;
     const call = async (method, path, oid, body) => {
       const res = await fetch(base + path, {

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
+const { listenForFetch } = require('./listenForFetch.testutil');
 
 // Wiring tests for #115 / #116.
 //
@@ -53,8 +54,7 @@ async function mount({ driftResult, poolThrows, applied = [], paused = false, ge
     );
     mountRoutes(app, pool, checkSchemaDrift, listAppliedMigrations, readAiJobHealth, getScheduledDailyCap, isPaywallEnabled);
 
-    const server = app.listen(0);
-    await new Promise(r => server.once('listening', r));
+    const server = await listenForFetch(app);
     const port = server.address().port;
     const get = async (p) => {
         const res = await fetch(`http://127.0.0.1:${port}${p}`);

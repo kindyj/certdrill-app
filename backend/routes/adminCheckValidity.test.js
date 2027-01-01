@@ -1,6 +1,7 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // POST /api/admin/check-validity/:questionId, through the real route. The model and the
 // admin check are replaced before the router is required.
@@ -25,8 +26,7 @@ async function check(row = QUESTION) {
     };
     const app = express();
     app.use('/api', makeRouter(pool));
-    const server = app.listen(0, '127.0.0.1');
-    await new Promise((resolve) => server.once('listening', resolve));
+    const server = await listenForFetch(app, '127.0.0.1');
     const { error } = console;
     console.error = () => {};
     try {

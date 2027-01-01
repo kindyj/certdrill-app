@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const makeFeedbackRouter = require('./feedback');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Integration-style tests of POST /feedback using the (pool) => router factory,
 // in the same shape as domains.test.js: inject a fake pg pool, mount on an
@@ -30,8 +31,7 @@ async function startServer(pool, auth = { oid: 'user-oid-1' }) {
   app.use(express.json());
   app.use((req, _res, next) => { req.auth = auth; next(); }); // stands in for middleware/auth
   app.use('/api', makeFeedbackRouter(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 

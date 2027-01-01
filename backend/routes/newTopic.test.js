@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // POST /api/topics/chatgpt: request validation, and what the handler answers when
 // one of its two database reads fails (issue #189).
@@ -65,8 +66,7 @@ async function startServer(pool) {
   app.use(express.json());
   app.use((req, _res, next) => { req.auth = { oid: 'user-oid-1' }; next(); }); // stands in for middleware/auth
   newTopic(app, pool);
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
@@ -200,6 +200,17 @@ test('an absent groupName and domainName are still accepted', async () => {
   assert.equal(res.body.warning, 'exact_match');
 });
 
+// An explicit null name is treated like an absent one.
+test('a null groupName or domainName is accepted', async () => {
+  for (const names of [{ groupName: null }, { domainName: null }]) {
+    resetCounters();
+    const res = await postTopic(fakePool(), { ...VALID, ...names });
+    assert.equal(res.status, 409, JSON.stringify(names));
+    assert.equal(res.body.warning, 'exact_match');
+    assert.equal(claude.requests.length, 1);
+  }
+});
+
 // --- what is stored ---
 
 for (const [officialUrl, stored] of [['https://example.com/exam', 'https://example.com/exam'], ['javascript:alert(1)', null], [null, null]]) {
@@ -216,12 +227,13 @@ for (const [officialUrl, stored] of [['https://example.com/exam', 'https://examp
       },
     };
     try {
-      const res = await postTopic(pool, { ...VALID, force: true });
+      const res = await postTopic(pool, { ...VALID, groupId: '5', force: true });
       assert.equal(res.status, 200);
     } finally {
       claude.reply = reply;
     }
     const columns = inserted.text.match(/\(([^)]+)\)/)[1].split(', ');
     assert.equal(inserted.params[columns.indexOf('official_url')], stored);
+    assert.strictEqual(inserted.params[columns.indexOf('group_id')], 5, 'the parsed integer is stored');
   });
 }

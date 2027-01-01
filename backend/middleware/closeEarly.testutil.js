@@ -3,11 +3,12 @@ const net = require('node:net');
 const { EventEmitter, once } = require('node:events');
 const express = require('express');
 const { markPaidCallStarted } = require('./paidCall');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Test support for requests whose connection closes before the response ends.
 // Not a test file itself (node --test does not match *.testutil.js).
 //
-// startApp() builds a real express app on app.listen(0): express.json(), a stand-in
+// startApp() builds a real express app on a free port: express.json(), a stand-in
 // for `app.use('/api', auth)`, then whatever `mount(app)` adds, then a final handler on
 // `method path`. The final handler works like a route waiting on a slow upstream call:
 // for a request sent by closeEarly() or pipelineAndClose(), it announces that it has
@@ -47,8 +48,7 @@ async function startApp({ method, path, mount }) {
     if (id) events.emit(`written:${id}`);
   });
 
-  const server = app.listen(0);
-  await once(server, 'listening');
+  const server = await listenForFetch(app);
   const { port } = server.address();
   const body = method === 'post' ? JSON.stringify({}) : null;
 

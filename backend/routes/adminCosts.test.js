@@ -5,6 +5,7 @@ const { STORED_ENDPOINT, REVIEWED_ENDPOINT } = require('../functions/aiJobHealth
 const express = require('express');
 const makeAdminCostsRouter = require('./adminCosts');
 const { parseDays, DEFAULT_DAYS, MAX_DAYS } = require('./adminCosts');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Regression tests for the unclamped `days` value (issue #15): an out-of-range value
 // made `new Date(now - days * 86400000)` an Invalid Date, and .toISOString() threw
@@ -22,8 +23,7 @@ const fakePool = (capture) => ({
 async function startServer(pool) {
   const app = express();
   app.use('/api/admin/costs', makeAdminCostsRouter(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 

@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { EventEmitter } = require('node:events');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Who may delete a question (routes/deleteQuestion.js) and who may delete
 // someone else's comment (routes/questionComments.js): a caller whose oid holds
@@ -63,8 +64,7 @@ async function request(auth, mount, method, path) {
   app.use((req, _res, next) => { req.auth = claims; next(); }); // stands in for middleware/auth
   mount(app);
   app.use(errorHandler);
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
       method,
