@@ -317,6 +317,24 @@ test('checkQuota records a usage row for every admin request and does not apply 
   } finally { await app.close(); }
 });
 
+test('checkQuota applies the daily limit to a caller listed in ADMIN_OIDS without the admin role', async () => {
+  const before = process.env.ADMIN_OIDS;
+  process.env.ADMIN_OIDS = 'listed-oid';
+  const pool = fakePool();
+  const app = await quotaApp(pool);
+  try {
+    for (let i = 0; i < LIMIT; i++) {
+      assert.equal((await app.send({ user: 'listed-oid' })).status, 200, `request ${i + 1}`);
+    }
+    assert.equal((await app.send({ user: 'listed-oid' })).status, 429);
+    assert.equal(pool.rows('lab_guide'), LIMIT);
+  } finally {
+    if (before === undefined) delete process.env.ADMIN_OIDS;
+    else process.env.ADMIN_OIDS = before;
+    await app.close();
+  }
+});
+
 test('checkQuota admits one of several requests that arrive together with one use left', async () => {
   const pool = fakePool({ latencyMs: 5 });
   const app = await quotaApp(pool);

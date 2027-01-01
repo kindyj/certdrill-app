@@ -61,7 +61,8 @@ const FIXTURE = `
     (900013, 'q13', '[]', 'old path', ${B}, NULL,  NULL,  NULL),
     (900014, 'q14', '[]', 'old path', ${B}, NULL,  NULL,  NULL),
     (900021, 'q21', '[]', 'a21',      ${Z}, NULL,  NULL,  NULL);
-  INSERT INTO users (id, azure_oid) VALUES (900001, '${LEARNER}');
+  INSERT INTO users (id, azure_oid) VALUES (900001, '${LEARNER}'), (900002, '${ADMIN}');
+  INSERT INTO user_roles (user_id, role) VALUES (900002, 'admin');
   INSERT INTO goals (id, user_id, start_date, goal_date, topic) VALUES
     (900001, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${A}),
     (900002, 900001, CURRENT_DATE, CURRENT_DATE + 30, ${B}),
@@ -81,8 +82,7 @@ const FIXTURE = `
 
 // Runs `fn` against the real routers, mounted on a pool whose work is rolled back.
 async function withApp(fn) {
-    const before = { admins: process.env.ADMIN_OIDS, paused: process.env[PAUSE_ENV], cap: process.env[CAP_ENV] };
-    process.env.ADMIN_OIDS = ADMIN;
+    const before = { paused: process.env[PAUSE_ENV], cap: process.env[CAP_ENV] };
     delete process.env[PAUSE_ENV];
     delete process.env[CAP_ENV];
     try {
@@ -114,7 +114,7 @@ async function withApp(fn) {
             }
         });
     } finally {
-        for (const [key, value] of [['ADMIN_OIDS', before.admins], [PAUSE_ENV, before.paused], [CAP_ENV, before.cap]]) {
+        for (const [key, value] of [[PAUSE_ENV, before.paused], [CAP_ENV, before.cap]]) {
             if (value === undefined) delete process.env[key]; else process.env[key] = value;
         }
     }

@@ -1,21 +1,14 @@
 // True when the caller's Azure oid holds the 'admin' role in user_roles.
-// ADMIN_OIDS is kept as a fallback during the transition period.
-// A failed role lookup is logged and falls through to that fallback.
+// A failed role lookup rejects, so it is never read as an answer either way: the
+// request ends as an error (errorHandler.js, or the caller's own catch).
 async function isAdmin(pool, oid) {
   if (!oid) return false;
 
-  try {
-    const { rows } = await pool.query(
-      'SELECT 1 FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.azure_oid = $1 AND ur.role = $2',
-      [oid, 'admin']
-    );
-    if (rows.length) return true;
-  } catch (err) {
-    console.error('[adminOnly] DB check failed:', err.message);
-  }
-
-  const adminOids = (process.env.ADMIN_OIDS || '').split(',').map(s => s.trim()).filter(Boolean);
-  return adminOids.includes(oid);
+  const { rows } = await pool.query(
+    'SELECT 1 FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.azure_oid = $1 AND ur.role = $2',
+    [oid, 'admin']
+  );
+  return rows.length > 0;
 }
 
 function adminOnly(pool) {
