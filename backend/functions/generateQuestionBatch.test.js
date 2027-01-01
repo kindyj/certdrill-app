@@ -31,7 +31,7 @@ stub('./callYoutubeShort', async () => null);
 
 const generateQuestion = require('./generateQuestion');
 const { STORED_ENDPOINT } = require('./aiJobHealth');
-const { PER_CALL_ENV, DEFAULT_PER_CALL } = require('./questionsPerCall');
+const { PER_CALL_ENV } = require('./questionsPerCall');
 const { PAUSE_ENV } = require('./generationPause');
 const { CAP_ENV } = require('./scheduledGenerationCap');
 
@@ -105,7 +105,7 @@ test('a scheduled call asks for several questions and stores each one', async ()
     assert.deepEqual(texts(result), ['one', 'two', 'three']);
     assert.deepEqual(texts(pool.inserted), ['one', 'two', 'three']);
     assert.equal(claude.requests.length, 1, 'one paid call');
-    assert.match(claude.requests[0].prompt, new RegExp(`^Generate ${DEFAULT_PER_CALL} new multiple-choice questions for topic Topic One\\.`));
+    assert.match(claude.requests[0].prompt, /^Generate 5 new multiple-choice questions for topic Topic One\./);
 });
 
 test("a user's request asks for one question, whatever the setting", async () => {

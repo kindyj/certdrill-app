@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { getQuestionsPerCall, PER_CALL_ENV, DEFAULT_PER_CALL, MAX_PER_CALL } = require('./questionsPerCall');
+const { getQuestionsPerCall, PER_CALL_ENV, MAX_PER_CALL } = require('./questionsPerCall');
 
 const parse = (value) => {
     const warn = console.warn;
@@ -13,8 +13,8 @@ const parse = (value) => {
     }
 };
 
-test('unset or blank is the default, silently', () => {
-    for (const value of [undefined, '', '  ']) assert.deepEqual(parse(value), { count: DEFAULT_PER_CALL, warnings: [] });
+test('unset or blank is the default of 5, silently', () => {
+    for (const value of [undefined, '', '  ']) assert.deepEqual(parse(value), { count: 5, warnings: [] });
 });
 
 test('a whole number from 1 to the maximum is used', () => {
