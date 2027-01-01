@@ -15,6 +15,7 @@ const {
     constructWebhookEvent,
     describeStripeError,
 } = require('./stripeClient');
+const { listenForFetch } = require('./listenForFetch.testutil');
 
 const PLACEHOLDER_KEY = 'fake-key';
 const PLACEHOLDER_SECRET = 'fake-secret';
@@ -58,24 +59,14 @@ test('the client uses the SDK\'s fetch HTTP client with a 5 second timeout and n
     assert.equal(client.getMaxNetworkRetries(), 0);
 });
 
-// Ports that fetch() refuses to connect to. An OS whose ephemeral range starts low can hand
-// one of them out for listen(0), so the server is moved off them.
-const FETCH_BLOCKED_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
-    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
-
 /** A local server for `handler`, on a port fetch() will use. Records each connection's close. */
 async function localServer(handler) {
-    for (;;) {
-        const server = http.createServer(handler);
-        const closes = [];
-        server.on('connection', (socket) => socket.on('close', () => closes.push(Date.now())));
-        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-        const { port } = server.address();
-        if (!FETCH_BLOCKED_PORTS.has(port)) {
-            return { port, closes, close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }) };
-        }
-        await new Promise((resolve) => server.close(resolve));
-    }
+    const server = http.createServer(handler);
+    const closes = [];
+    server.on('connection', (socket) => socket.on('close', () => closes.push(Date.now())));
+    await listenForFetch(server, '127.0.0.1');
+    const { port } = server.address();
+    return { port, closes, close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }) };
 }
 
 test('a request still unanswered, or still arriving, after 5 seconds is abandoned and its connection closed', async () => {

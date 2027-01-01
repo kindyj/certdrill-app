@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { EventEmitter } = require('node:events');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // The two admin routes that check a client out of the pool for a transaction:
 // DELETE /api/questions/:questionId (routes/deleteQuestion.js) and
@@ -29,8 +30,7 @@ async function request(mount, method, path, body) {
   app.use(express.json());
   app.use((req, _res, next) => { req.auth = { oid: ADMIN_OID }; next(); }); // stands in for middleware/auth
   mount(app);
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
       method,

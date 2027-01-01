@@ -7,6 +7,7 @@ const { createAiJobHealth } = require('./aiJobHealth');
 const aiHealth = require('../routes/aiHealth');
 const { PAUSE_ENV } = require('./generationPause');
 const { CAP_ENV } = require('./scheduledGenerationCap');
+const { listenForFetch } = require('./listenForFetch.testutil');
 
 const saved = { [PAUSE_ENV]: process.env[PAUSE_ENV], [CAP_ENV]: process.env[CAP_ENV] };
 beforeEach(() => { delete process.env[PAUSE_ENV]; delete process.env[CAP_ENV]; });
@@ -27,8 +28,7 @@ const quietly = async (fn) => {
 async function get(read) {
     const app = express();
     aiHealth(app, read);
-    const server = app.listen(0, '127.0.0.1');
-    await new Promise((resolve) => server.once('listening', resolve));
+    const server = await listenForFetch(app, '127.0.0.1');
     try {
         const res = await fetch(`http://127.0.0.1:${server.address().port}/health/ai`);
         return { status: res.status, body: await res.json() };

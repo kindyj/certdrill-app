@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // GET /api/questions/chatgpt/generate/:topicId while the pause switch is on.
 //
@@ -78,8 +79,7 @@ const startServer = async (pool) => {
     app.use('/api', (req, _res, next) => { req.auth = { oid: 'oid-under-test', sub: 'sub' }; next(); });
     app.use('/api/questions/chatgpt', aiLogger, checkQuota(pool, 'question_generation', 10));
     newQuestion(app, pool);
-    const server = app.listen(0);
-    await new Promise((resolve) => server.once('listening', resolve));
+    const server = await listenForFetch(app);
     return { server, port: server.address().port };
 };
 
