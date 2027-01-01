@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const makeQuestionsRouter = require('./questions');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Covers the input validation added for issue #17 on the two routes that persist
 // self-reported study data: POST /questions/:id (is_correct) and POST
@@ -18,8 +19,7 @@ async function startServer() {
   const app = express();
   app.use(express.json());
   app.use('/api', makeQuestionsRouter(explodingPool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 

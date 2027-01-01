@@ -334,3 +334,37 @@ test('describeReset names the local day and time', () => {
   expect(describeReset(undefined, now)).toBe('at midnight UTC');
   expect(describeReset('nonsense', now)).toBe('at midnight UTC');
 });
+
+const NEXT_NOT_LOADED = 'The next question could not be loaded. Reload the page to try again.';
+
+test.each([
+  ['answered 500', () => reply(500, { error: 'Database query error' })],
+  ['not answered', () => networkError()],
+])('a next question whose request is %s is a load error to a limited user, in a topic and in Study Everything', async (_, failure) => {
+  serve({
+    'GET /api/questions/3/with-goal': [withGoal([question(1)])],
+    'GET /api/questions/3': [failure],
+    'GET /api/questions/4/with-goal': [withGoal([question(4)])],
+  });
+  let c = await show({ paywall: ON });
+  await answerCurrent(c);
+  await click(button(c, 'Next Question →'));
+  expect(text(c)).toContain(NEXT_NOT_LOADED);
+  expect(text(c)).not.toContain('No questions yet');
+  expect(text(c)).not.toContain('Loading questions…');
+  expect(button(c, GENERATE)).toBeNull();
+
+  await changeValue(selectHolding(c, '4'), '4');
+  expect(text(c)).toContain('Question number 4?');
+  expect(text(c)).not.toContain(NEXT_NOT_LOADED);
+  view.unmount();
+
+  localStorage.clear();
+  serve({ 'GET /api/questions/random': [() => reply(200, [question(1)]), failure] });
+  c = await show({ paywall: ON, domain: 'all' });
+  await answerCurrent(c);
+  await click(button(c, 'Next Question →'));
+  expect(text(c)).toContain(NEXT_NOT_LOADED);
+  expect(text(c)).not.toContain('No questions found.');
+  expect(button(c, GENERATE)).toBeNull();
+});

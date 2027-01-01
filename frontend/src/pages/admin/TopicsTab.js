@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 import TopicMergeModal from './TopicMergeModal';
 import TopicDuplicatesModal from './TopicDuplicatesModal';
 
@@ -202,8 +203,7 @@ export default function TopicsTab() {
   const [completeOnly, setCompleteOnly] = useState(false);
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/admin/topics`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/admin/topics`))
       .then(data => { setTopics(data); setLoading(false); })
       .catch(err => { console.error(err); setError('Failed to load topics.'); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

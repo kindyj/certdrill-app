@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { installFakeClaude } = require('../functions/claudeSdk.testutil');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // POST /api/labguides/chatgpt and the free daily question limit: while the paywall is on, a
 // limited user gets a guide only for a question recorded as served to them today. The SQL
@@ -74,7 +75,7 @@ const withRoute = (pool, fn, { paywall = true } = {}) => withPaywall(paywall, as
     app.use(express.json());
     app.use('/api', (req, _res, next) => { req.auth = { oid: req.get('x-oid') }; next(); });
     newLabGuide(app, pool);
-    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const server = await listenForFetch(app, '127.0.0.1');
     const { error, log } = console;
     console.error = () => {};
     console.log = () => {};

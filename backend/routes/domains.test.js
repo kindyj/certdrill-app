@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const makeDomainsRouter = require('./domains');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Integration-style test of GET /domains/with-groups using the (pool) => router
 // factory: inject a fake pg pool, mount on an ephemeral server, drive it over
@@ -15,8 +16,7 @@ async function startServer(pool) {
   const app = express();
   app.use(express.json());
   app.use('/api', makeDomainsRouter(pool)); // router defines '/domains/with-groups'
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
@@ -42,8 +42,7 @@ test('GET /domains/with-groups nests groups and drops null LEFT JOIN rows', asyn
 test('GET /domains/with-groups returns 500 when the query throws', async () => {
   const app = express();
   app.use('/api', makeDomainsRouter({ query: async () => { throw new Error('db down'); } }));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   const url = `http://127.0.0.1:${server.address().port}`;
   try {
     const res = await fetch(`${url}/api/domains/with-groups`);

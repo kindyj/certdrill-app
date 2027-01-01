@@ -1,7 +1,7 @@
 import React from 'react';
 import ProfilePage from './ProfilePage';
 import {
-  render, click, changeValue, button, find, text, reply, networkError,
+  render, settle, click, changeValue, button, find, text, reply, deferred, networkError,
 } from '../testing/dom.testutil';
 
 const mockAuthFetch = jest.fn();
@@ -156,4 +156,80 @@ test('a reminder time the server rejects is put back and says so; the next chang
   expect(saves[0].body).toEqual({ ...SUBSCRIPTION_JSON, notifyHour: 18, utcOffsetMinutes: 300 });
   expect(saves[0].options.headers).toEqual(JSON_BODY);
   expect(saves[1].body).toEqual({ ...SUBSCRIPTION_JSON, notifyHour: 19, utcOffsetMinutes: 300 });
+});
+
+function figures(container) {
+  return [...container.querySelectorAll('.profile-stat-value')].map((el) => el.textContent);
+}
+
+const NEVER_STUDIED = [
+  'No exam goals set. Set one from the Study page.',
+  'No topics studied yet. Head to the Study page to get started.',
+  'Study today to start one',
+];
+const STATS_NOT_LOADED = [
+  'Your exam goals could not be loaded. Reload the page to try again.',
+  'Your topics could not be loaded. Reload the page to try again.',
+];
+const NO_HISTORY = 'No study history yet — answer some questions to see progress here.';
+const HISTORY_NOT_LOADED = 'Your study history could not be loaded. Reload the page to try again.';
+
+test.each([
+  ['answered 500', () => reply(500, { error: 'Database query error' })],
+  ['not answered', () => networkError()],
+])('figures whose request is %s say they did not load, not that nothing was ever studied', async (_, answer) => {
+  serve({ 'GET /api/profile/stats': [answer] });
+  view = await render(<ProfilePage />);
+  const shown = text(view.container);
+
+  expect(figures(view.container)).toEqual(['–', '–', '–', '–', '–']);
+  STATS_NOT_LOADED.forEach((message) => expect(shown).toContain(message));
+  NEVER_STUDIED.forEach((message) => expect(shown).not.toContain(message));
+  // The history is its own request, and it did load.
+  expect(shown).toContain(NO_HISTORY);
+});
+
+test('a learner who has never studied sees zeros and where to start', async () => {
+  serve();
+  view = await render(<ProfilePage />);
+  const shown = text(view.container);
+
+  expect(figures(view.container)).toEqual(['0', '0%', '0', '0', '0']);
+  NEVER_STUDIED.forEach((message) => expect(shown).toContain(message));
+  expect(shown).toContain(NO_HISTORY);
+  expect(shown).not.toContain('could not be loaded');
+});
+
+test('figures that load are shown, and until they do the page says it is loading', async () => {
+  const stats = deferred();
+  serve({ 'GET /api/profile/stats': [() => stats.promise] });
+  view = await render(<ProfilePage />);
+  const c = view.container;
+  expect(figures(c)).toEqual(['…', '…', '…', '…', '…']);
+  expect(text(c)).not.toContain('could not be loaded');
+
+  stats.resolve(await reply(200, {
+    stats: { total_answered: '10', total_correct: '8', study_days: '3', current_streak: '2', longest_streak: '4' },
+    topics: [{ topic_id: 3, topic_name: 'Networking', questions_answered: '6', correct: '5', last_studied: '2026-12-01T00:00:00Z', vendor: 'Example' }],
+    goals: [{ topic_id: 3, topic_name: 'Networking', goal_date: '2027-06-01T00:00:00Z' }],
+  }));
+  await settle();
+  expect(figures(c)).toEqual(['10', '80%', '1', '3', '2']);
+  expect(text(c)).toContain('Best 4');
+  expect(c.querySelectorAll('.profile-goal-card')).toHaveLength(1);
+  expect(c.querySelectorAll('.profile-cert-card')).toHaveLength(1);
+});
+
+test.each([
+  ['answered 500', () => reply(500, { error: 'Database query error' })],
+  ['not answered', () => networkError()],
+])('a study history whose request is %s says it did not load, not that there is none', async (_, answer) => {
+  serve({ 'GET /api/profile/confidence-history': [answer] });
+  view = await render(<ProfilePage />);
+  const shown = text(view.container);
+
+  expect(shown).toContain(HISTORY_NOT_LOADED);
+  expect(shown).not.toContain(NO_HISTORY);
+  // The figures are their own request, and they did load.
+  expect(figures(view.container)).toEqual(['0', '0%', '0', '0', '0']);
 });

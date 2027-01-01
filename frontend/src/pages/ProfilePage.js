@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { useNavigate } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
+import { readJson } from '../api/readJson';
 import { settleWrite } from '../api/settleWrite';
 import ProgressHistoryChart from './ProgressHistoryChart';
 import './ProfilePage.css';
@@ -105,15 +106,13 @@ export default function ProfilePage() {
   const email = account.username || '';
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/profile/stats`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/profile/stats`))
       .then(data => { setProfileData(data); setLoading(false); })
       .catch(err => { console.error('Error fetching profile stats:', err); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/profile/confidence-history`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/profile/confidence-history`))
       .then(data => {
         // Backend and frontend deploy independently off the same merge, so tolerate a
         // response from a backend that predates the `window` field: fall back to the
@@ -146,6 +145,10 @@ export default function ProfilePage() {
       .catch(() => setHistoryLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Once loading has ended, null data (here and in historyData) means the request failed,
+  // which must not read as a learner who has never studied. `noFigure` stands in for every
+  // figure that is not known.
+  const noFigure = loading ? '…' : profileData ? null : '–';
   const stats = profileData?.stats || {};
   const topics = profileData?.topics || [];
   const goals = profileData?.goals || [];
@@ -461,6 +464,8 @@ export default function ProfilePage() {
           </div>
           {loading ? (
             <p className="profile-loading">Loading…</p>
+          ) : !profileData ? (
+            <p className="profile-empty">Your exam goals could not be loaded. Reload the page to try again.</p>
           ) : sortedGoals.length === 0 ? (
             <p className="profile-empty">No exam goals set. Set one from the Study page.</p>
           ) : (
@@ -521,11 +526,11 @@ export default function ProfilePage() {
           <p className="profile-section-title">Overview</p>
           <div className="profile-stats-grid">
             <div className="profile-stat-card">
-              <span className="profile-stat-value">{loading ? '…' : totalAnswered}</span>
+              <span className="profile-stat-value">{noFigure ?? totalAnswered}</span>
               <span className="profile-stat-label">Questions answered</span>
             </div>
             <div className="profile-stat-card">
-              <span className="profile-stat-value">{loading ? '…' : `${accuracyPct}%`}</span>
+              <span className="profile-stat-value">{noFigure ?? `${accuracyPct}%`}</span>
               {/* Attempt-weighted on purpose: this counts every answer including the
                   study loop's re-serves, so it's *recall* accuracy. The per-topic cards
                   and the accuracy chart below count first attempts only. Naming the two
@@ -535,17 +540,17 @@ export default function ProfilePage() {
               <span className="profile-stat-sub">First + review attempts</span>
             </div>
             <div className="profile-stat-card">
-              <span className="profile-stat-value">{loading ? '…' : topics.length}</span>
+              <span className="profile-stat-value">{noFigure ?? topics.length}</span>
               <span className="profile-stat-label">Topics studied</span>
             </div>
             <div className="profile-stat-card">
-              <span className="profile-stat-value">{loading ? '…' : studyDays}</span>
+              <span className="profile-stat-value">{noFigure ?? studyDays}</span>
               <span className="profile-stat-label">Study days</span>
             </div>
             <div className="profile-stat-card">
-              <span className="profile-stat-value">{loading ? '…' : currentStreak}</span>
+              <span className="profile-stat-value">{noFigure ?? currentStreak}</span>
               <span className="profile-stat-label">Day streak</span>
-              {!loading && (
+              {noFigure === null && (
                 <span className="profile-stat-sub">
                   {currentStreak === 0 ? 'Study today to start one' : `Best ${longestStreak}`}
                 </span>
@@ -599,6 +604,8 @@ export default function ProfilePage() {
           <p className="profile-section-title">Topics</p>
           {loading ? (
             <p className="profile-loading">Loading…</p>
+          ) : !profileData ? (
+            <p className="profile-empty">Your topics could not be loaded. Reload the page to try again.</p>
           ) : topics.length === 0 ? (
             <p className="profile-empty">No topics studied yet. Head to the Study page to get started.</p>
           ) : (
@@ -647,7 +654,9 @@ export default function ProfilePage() {
           <p className="profile-section-title">Progress over time</p>
           {historyLoading ? (
             <p className="profile-loading">Loading…</p>
-          ) : !historyData || historyData.length === 0 ? (
+          ) : !historyData ? (
+            <p className="profile-empty">Your study history could not be loaded. Reload the page to try again.</p>
+          ) : historyData.length === 0 ? (
             <p className="profile-empty">No study history yet — answer some questions to see progress here.</p>
           ) : (
             <ProgressHistoryChart topics={historyData} />
