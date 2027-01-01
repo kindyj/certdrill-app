@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { once } = require('node:events');
 const express = require('express');
 const { installFakeClaude, response } = require('../functions/claudeSdk.testutil');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // The real paid routes, mounted behind the literal limiter + checkQuota lines from
 // server.js, with every paid external call stubbed. Pins which answers spend a rate-limit
@@ -131,9 +131,9 @@ newLabGuide(app, pool);
 newTopic(app, pool);
 
 let base;
-const server = app.listen(0);
-const ready = once(server, 'listening').then(() => { base = server.address().port; });
-test.after(() => server.close());
+let server;
+const ready = listenForFetch(app).then((listening) => { server = listening; base = server.address().port; });
+test.after(async () => { await ready; server.close(); });
 
 const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 

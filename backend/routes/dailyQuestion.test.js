@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { setupDailyQuestion } = require('./dailyQuestion');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // The order in which overlapping requests of GET /api/daily-question finish. The
 // pool here holds each answer until the test releases it, so the order is fixed
@@ -37,7 +38,7 @@ async function withApp(t, fn) {
     t.mock.timers.enable({ apis: ['Date'] });
     const app = express();
     setupDailyQuestion(app, pool);
-    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const server = await listenForFetch(app, '127.0.0.1');
     const url = `http://127.0.0.1:${server.address().port}/api/daily-question`;
 
     // The clock is read when the request arrives, so wait for its query before
