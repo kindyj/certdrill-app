@@ -69,14 +69,14 @@ describe('the theme', () => {
   let sheet;
   let meta;
 
-  // The page's real colour variables and the meta tag from public/index.html.
+  // The page's real colour variables, and a meta tag in a colour neither theme uses.
   beforeEach(() => {
     sheet = document.createElement('style');
     // jsdom does not match :root when it computes custom properties; html is the same element.
     sheet.textContent = fs.readFileSync(path.join(__dirname, 'index.css'), 'utf8').replace(/:root/g, 'html');
     meta = document.createElement('meta');
     meta.name = 'theme-color';
-    meta.content = '#0f172a';
+    meta.content = '#123456';
     document.head.append(sheet, meta);
   });
 
@@ -125,6 +125,13 @@ describe('the theme', () => {
 
     await click(barToggle(c));
     expect(meta.content).toBe('#080a12');
+  });
+
+  test('the page and the manifest start with the dark theme\'s toolbar colour', async () => {
+    const read = (name) => fs.readFileSync(path.join(__dirname, '..', 'public', name), 'utf8');
+    await show({});
+    expect(read('index.html')).toContain(`<meta name="theme-color" content="${meta.content}" />`);
+    expect(JSON.parse(read('manifest.json')).theme_color).toBe(meta.content);
   });
 
   test('a stored light theme colours the toolbar on opening', async () => {
