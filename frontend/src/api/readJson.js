@@ -9,7 +9,8 @@
  * answered with an error status, when no response arrived (network error, timeout) and when
  * the body is not JSON, so a caller's one `catch` is where it shows that nothing loaded.
  *
- * @param {Promise<Response>} request  the authFetch(...) call itself, not yet awaited
+ * @param {Promise<Response>|Response} request  the authFetch(...) call itself, or its
+ *   response when the caller has looked at the status first
  * @returns {Promise<*>} the parsed body of a 2xx response
  */
 export async function readJson(request) {
