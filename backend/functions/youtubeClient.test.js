@@ -9,9 +9,12 @@ const express = require('express');
 // at a local stand-in for the API that can accept a request and never answer it,
 // and check that each call site gives up instead of waiting forever.
 //
-// The client's 15-second limit is shortened for the run (the value shipped is
-// checked first, in its own test). A request sent with axios itself rather than
-// the client fails at once here, so nothing in this file reaches the network.
+// No result here depends on how fast this machine is. A request the stand-in
+// will answer is sent with no time limit, and one it will not answer has the
+// client's 15-second limit shortened (the value shipped is checked first, in its
+// own test). A request that carries no limit of its own is refused instead of
+// being given one. A request sent with axios itself rather than the client fails
+// at once here, so nothing in this file reaches the network.
 
 // Set before the helpers load, so their dotenv call cannot replace it.
 process.env.YOUTUBE_API_KEY = 'test-key';
@@ -28,14 +31,15 @@ const SEARCH = '/youtube/v3/search';
 const VIDEOS = '/youtube/v3/videos';
 
 // The stand-in API. A path in `stalled` is accepted and never answered; any other
-// path answers with one embeddable video. `hits` lists the paths requested.
-const stub = { stalled: new Set(), hits: [] };
+// path answers with one embeddable video. `sent` lists the paths the client was
+// asked for, noted as each request leaves it, so a request that times out before
+// it reaches the stand-in is listed too.
+const stub = { stalled: new Set(), sent: [] };
 let stubServer;
 
 before(async () => {
   stubServer = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://stub');
-    stub.hits.push(pathname);
     if (stub.stalled.has(pathname)) return;
     const body = pathname === SEARCH
       ? { items: [{ id: { videoId: 'vid1' }, snippet: { title: 'A video' } }] }
@@ -47,10 +51,18 @@ before(async () => {
   await new Promise((resolve) => stubServer.once('listening', resolve));
   const stubOrigin = `http://127.0.0.1:${stubServer.address().port}`;
 
-  youtubeClient.defaults.timeout = TEST_TIMEOUT_MS;
   youtubeClient.interceptors.request.use((config) => {
     if (!config.url.startsWith(`${YOUTUBE_ORIGIN}/youtube/v3/`)) {
       throw new Error(`unexpected YouTube URL: ${config.url}`);
+    }
+    const { pathname } = new URL(config.url);
+    stub.sent.push(pathname);
+    if (!stub.stalled.has(pathname)) {
+      config.timeout = 0;
+    } else if (config.timeout > 0) {
+      config.timeout = TEST_TIMEOUT_MS;
+    } else {
+      throw new Error('request has no time limit');
     }
     config.url = stubOrigin + config.url.slice(YOUTUBE_ORIGIN.length);
     return config;
@@ -62,7 +74,7 @@ before(async () => {
 
 beforeEach(() => {
   stub.stalled.clear();
-  stub.hits = [];
+  stub.sent = [];
 });
 
 after(() => {
@@ -81,27 +93,27 @@ for (const [name, helper] of [
   ['fetchTopYouTubeVideo', fetchTopYouTubeVideo],
   ['fetchTopYouTubeVideoShort', fetchTopYouTubeVideoShort],
 ]) {
-  test(`${name} returns the video the API answers with`, { timeout: 5000 }, async () => {
+  test(`${name} returns the video the API answers with`, async () => {
     const video = await helper('subnetting');
     assert.deepEqual(video, { title: 'A video', link: 'https://www.youtube.com/watch?v=vid1' });
-    assert.deepEqual(stub.hits, [SEARCH, VIDEOS]);
+    assert.deepEqual(stub.sent, [SEARCH, VIDEOS]);
   });
 
-  test(`${name} returns null when the search request gets no answer`, { timeout: 5000 }, async (t) => {
+  test(`${name} returns null when the search request gets no answer`, async (t) => {
     stub.stalled.add(SEARCH);
     const consoleError = t.mock.method(console, 'error', () => {});
     const video = await helper('subnetting');
     assert.equal(video, null);
-    assert.deepEqual(stub.hits, [SEARCH]);
+    assert.deepEqual(stub.sent, [SEARCH]);
     assert.match(loggedText(consoleError), new RegExp(`timeout of ${TEST_TIMEOUT_MS}ms exceeded`));
   });
 
-  test(`${name} returns null when the status request gets no answer`, { timeout: 5000 }, async (t) => {
+  test(`${name} returns null when the status request gets no answer`, async (t) => {
     stub.stalled.add(VIDEOS);
     const consoleError = t.mock.method(console, 'error', () => {});
     const video = await helper('subnetting');
     assert.equal(video, null);
-    assert.deepEqual(stub.hits, [SEARCH, VIDEOS]);
+    assert.deepEqual(stub.sent, [SEARCH, VIDEOS]);
     assert.match(loggedText(consoleError), new RegExp(`timeout of ${TEST_TIMEOUT_MS}ms exceeded`));
   });
 }
@@ -134,7 +146,6 @@ async function postFixNonEmbeddable() {
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/fix-non-embeddable`, {
       method: 'POST',
-      signal: AbortSignal.timeout(4000),
     });
     return { status: res.status, body: await res.json() };
   } finally {
@@ -143,19 +154,19 @@ async function postFixNonEmbeddable() {
   }
 }
 
-test('POST /admin/fix-non-embeddable reports the scan when the API answers', { timeout: 5000 }, async () => {
+test('POST /admin/fix-non-embeddable reports the scan when the API answers', async () => {
   const { status, body } = await postFixNonEmbeddable();
   assert.equal(status, 200);
   assert.deepEqual(body, { scanned: 1, nonEmbeddableFound: 0, fixed: 0, failed: 0 });
-  assert.deepEqual(stub.hits, [VIDEOS]);
+  assert.deepEqual(stub.sent, [VIDEOS]);
 });
 
-test('POST /admin/fix-non-embeddable answers 500 when the status request gets no answer', { timeout: 5000 }, async (t) => {
+test('POST /admin/fix-non-embeddable answers 500 when the status request gets no answer', async (t) => {
   stub.stalled.add(VIDEOS);
   const consoleError = t.mock.method(console, 'error', () => {});
   const { status } = await postFixNonEmbeddable();
   assert.equal(status, 500);
-  assert.deepEqual(stub.hits, [VIDEOS]);
+  assert.deepEqual(stub.sent, [VIDEOS]);
   const err = consoleError.mock.calls.map((call) => call.arguments[1]).find((arg) => arg instanceof Error);
   assert.equal(err?.code, 'ECONNABORTED');
   assert.match(err.message, new RegExp(`timeout of ${TEST_TIMEOUT_MS}ms exceeded`));
