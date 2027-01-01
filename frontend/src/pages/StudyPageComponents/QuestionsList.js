@@ -439,10 +439,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
   // Whether the topic has nothing new for the learner. A limited user is sent one question at
   // a time, and one they have already answered today only when there is no new one to send.
-  const nothingNew = limited
+  // The list is empty while another topic loads, with the last topic's question on the card.
+  const nothingNew = questions.length > 0 && (limited
     ? answeredThisUtcDay(currentQuestion)
-    : questions.length > 0 &&
-      questions.every(q => new Date(q.last_answered_at) > new Date('1970-01-02') || localAnsweredIds.has(q.id));
+    : questions.every(q => new Date(q.last_answered_at) > new Date('1970-01-02') || localAnsweredIds.has(q.id)));
 
   const isAnsweredToday = (() => {
     if (!currentQuestion) return false;

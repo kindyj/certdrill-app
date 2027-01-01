@@ -219,6 +219,22 @@ test('Generate is offered to a limited user only once the topic has nothing new 
   expect(text(c)).not.toContain("You have used today's");
 });
 
+test('Generate goes away while another topic loads', async () => {
+  const loading = deferred();
+  serve({
+    'GET /api/questions/3/with-goal': [withGoal([answeredToday(1)])],
+    'GET /api/questions/4/with-goal': [() => loading.promise],
+  });
+  const c = await show({ paywall: ON });
+  expect(button(c, GENERATE)).not.toBeNull();
+  await changeValue(selectHolding(c, '4'), '4');
+  expect(button(c, GENERATE)).toBeNull();
+  loading.resolve(await withGoal([question(41)])());
+  await settle();
+  expect(text(c)).toContain('Question number 41?');
+  expect(button(c, GENERATE)).toBeNull();
+});
+
 test('in Study Everything a limited user moves on with Next Question alone', async () => {
   serve({ 'GET /api/questions/random': [() => reply(200, [question(1)]), () => reply(200, [question(2)])] });
   const c = await show({ paywall: ON, domain: 'all' });
