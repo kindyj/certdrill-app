@@ -24,8 +24,11 @@ const SESSION_TIME_ZONE = 'Asia/Kathmandu';
 const A = 920001, B = 920002;
 const SUBTOPIC = 920001;
 const [Q1, Q2, Q3, Q4, SHARED] = [920001, 920002, 920003, 920004, 920005];
-const USER = 920001;
+// Learner ids no other database test uses: some of those commit their rows.
+const USER = 970001;
 const OID = 'latest-confidence-user';
+const OTHER_USER = 970002;
+const OTHER_OID = 'latest-confidence-other';
 
 const FIXTURE = `
   INSERT INTO domains (id, name) VALUES (920001, 'lc domain');
@@ -89,9 +92,11 @@ async function withApp(fn) {
     const at = (n, hhmm) => new Date(Date.parse(`${day(n)}T${hhmm}:00Z`) - ZONE_OFFSET_HOURS * HOUR_MS)
       .toISOString().slice(0, 19).replace('T', ' ');
 
+    let signedIn = OID;
+    const signInAs = (oid) => { signedIn = oid; };
     const app = express();
     app.use(express.json());
-    app.use((req, _res, next) => { req.auth = { oid: OID }; next(); });
+    app.use((req, _res, next) => { req.auth = { oid: signedIn }; next(); });
     app.use('/api', makeProfileRouter(pool));
     app.use('/api', makeQuestionsRouter(pool));
     const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -105,9 +110,9 @@ async function withApp(fn) {
       return res.json();
     };
 
-    const answer = (question, { correct, confidence = null }, stored) => pool.query(
+    const answer = (question, { correct, confidence = null }, stored, user = USER) => pool.query(
       "INSERT INTO user_answers (user_id, question_id, selected_answer, is_correct, confidence, answered_at) VALUES ($1, $2, 'x', $3, $4, $5)",
-      [USER, question, correct, confidence, stored]
+      [user, question, correct, confidence, stored]
     );
     // Every place a topic's confidence is shown.
     const shown = async (topic) => {
@@ -126,7 +131,7 @@ async function withApp(fn) {
       };
     };
     try {
-      await fn({ pool, call, day, at, answer, shown });
+      await fn({ pool, call, day, at, answer, shown, signInAs });
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -255,4 +260,24 @@ test('the study order does not follow the confidence shown', { skip }, () => wit
   const random = await call('/questions/random');
   assert.deepEqual(random.map((q) => [q.id, q.last_confidence]), [[Q2, MEDIUM], [Q1, 0]]);
   assert.equal('best_confidence' in random[0], false);
+}));
+
+test('each learner is shown their own confidence in a question', { skip }, () => withApp(async ({ pool, call, at, answer, signInAs }) => {
+  await pool.query('INSERT INTO users (id, azure_oid) VALUES ($1, $2)', [OTHER_USER, OTHER_OID]);
+  await answer(Q1, rated(HIGH), at(-3, '12:00'));
+  await answer(Q2, rated(MEDIUM), at(-3, '12:00'));
+  // The other learner's attempts are the later ones.
+  await answer(Q1, rated(LOW), at(-2, '12:00'), OTHER_USER);
+  await answer(Q2, WRONG, at(-1, '12:00'), OTHER_USER);
+  // Study Everything then serves these two questions and no others.
+  await pool.query('UPDATE questions SET deleted_at = NOW() WHERE id NOT IN ($1, $2) AND deleted_at IS NULL', [Q1, Q2]);
+
+  for (const [oid, expected] of [[OID, [HIGH, MEDIUM]], [OTHER_OID, [LOW, 0]]]) {
+    signInAs(oid);
+    for (const path of [`/questions/${A}`, '/questions/random']) {
+      const questions = await call(path);
+      const previous = Object.fromEntries(questions.map((q) => [q.id, q.last_confidence]));
+      assert.deepEqual([previous[Q1], previous[Q2]], expected, `${oid}, ${path}`);
+    }
+  }
 }));
