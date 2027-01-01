@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 import { settleWrite } from '../../api/settleWrite';
 import '../FeedbackAdminPage.css';
 
@@ -13,8 +14,7 @@ export default function FeedbackTab() {
   const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/feedback`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/feedback`))
       .then(data => { setItems(data); setLoading(false); })
       .catch(err => { console.error(err); setError('Failed to load feedback.'); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
