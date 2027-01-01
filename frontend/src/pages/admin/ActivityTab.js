@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 
 export default function ActivityTab() {
   const { authFetch } = useAuthFetch();
@@ -8,8 +9,7 @@ export default function ActivityTab() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/admin/activity`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/admin/activity`))
       .then(data => { setRows(data); setLoading(false); })
       .catch(err => { console.error(err); setError('Failed to load activity.'); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

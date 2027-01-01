@@ -1,8 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import DOMPurify from 'dompurify';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 import { settleWrite } from '../../api/settleWrite';
 import { useRoles } from '../../context/RolesContext';
+
+// A null score is one that could not be loaded. A vote the server accepts replaces it.
+function scoreText(score) {
+  if (score === null) return 'Votes not loaded';
+  return score > 0 ? `+${score}` : score;
+}
 
 function FurtherLearning({ Question, selectedTopic }) {
   const { authFetch } = useAuthFetch();
@@ -14,10 +21,12 @@ function FurtherLearning({ Question, selectedTopic }) {
   const [loading, setLoading] = useState(false);
   const [ratings, setRatings] = useState({ short: { score: 0, userVote: null }, top: { score: 0, userVote: null } });
   const [comments, setComments] = useState([]);
+  const [commentsNotLoaded, setCommentsNotLoaded] = useState(false);
   const [commentBody, setCommentBody] = useState('');
   const [commentLoading, setCommentLoading] = useState(false);
   const [viewerUserId, setViewerUserId] = useState(null);
   const [completions, setCompletions] = useState(new Set());
+  const [completionsNotLoaded, setCompletionsNotLoaded] = useState(false);
 
   useEffect(() => {
     const extractVideoId = (url) => {
@@ -28,21 +37,20 @@ function FurtherLearning({ Question, selectedTopic }) {
     setLabGuide(Question.lab_guide);
     setRatings({ short: { score: 0, userVote: null }, top: { score: 0, userVote: null } });
     setComments([]);
+    setCommentsNotLoaded(false);
     setCommentBody('');
     setViewerUserId(null);
     setCompletions(new Set());
-    authFetch(`${process.env.REACT_APP_API_URL}/api/video-ratings/${Question.id}`)
-      .then(res => res.json())
+    setCompletionsNotLoaded(false);
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/video-ratings/${Question.id}`))
       .then(data => setRatings(data))
-      .catch(() => {});
-    authFetch(`${process.env.REACT_APP_API_URL}/api/comments/${Question.id}`)
-      .then(r => r.json())
+      .catch(() => setRatings({ short: { score: null, userVote: null }, top: { score: null, userVote: null } }));
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/comments/${Question.id}`))
       .then(d => { setComments(d.comments); setViewerUserId(d.viewer_user_id); })
-      .catch(() => {});
-    authFetch(`${process.env.REACT_APP_API_URL}/api/resource-completions/${Question.id}`)
-      .then(r => r.json())
+      .catch(() => setCommentsNotLoaded(true));
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/resource-completions/${Question.id}`))
       .then(d => setCompletions(new Set(d.completions)))
-      .catch(() => {});
+      .catch(() => setCompletionsNotLoaded(true));
   }, [Question]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleVote = (videoType, vote) => {
@@ -153,6 +161,10 @@ function FurtherLearning({ Question, selectedTopic }) {
   return (
     <div className="further-learning">
 
+      {completionsNotLoaded && (
+        <p className="further-comments-empty">Your Done ticks could not be loaded.</p>
+      )}
+
       {/* Videos */}
       {(shortVideoLink || youtubeVideoID) && (
         <>
@@ -184,7 +196,7 @@ function FurtherLearning({ Question, selectedTopic }) {
                     className={`further-vote-btn${ratings.short.userVote === 1 ? ' active' : ''}`}
                     onClick={() => handleVote('short', ratings.short.userVote === 1 ? 0 : 1)}
                   >👍</button>
-                  <span className="further-vote-score">{ratings.short.score > 0 ? `+${ratings.short.score}` : ratings.short.score}</span>
+                  <span className="further-vote-score">{scoreText(ratings.short.score)}</span>
                   <button
                     className={`further-vote-btn${ratings.short.userVote === -1 ? ' active' : ''}`}
                     onClick={() => handleVote('short', ratings.short.userVote === -1 ? 0 : -1)}
@@ -215,7 +227,7 @@ function FurtherLearning({ Question, selectedTopic }) {
                     className={`further-vote-btn${ratings.top.userVote === 1 ? ' active' : ''}`}
                     onClick={() => handleVote('top', ratings.top.userVote === 1 ? 0 : 1)}
                   >👍</button>
-                  <span className="further-vote-score">{ratings.top.score > 0 ? `+${ratings.top.score}` : ratings.top.score}</span>
+                  <span className="further-vote-score">{scoreText(ratings.top.score)}</span>
                   <button
                     className={`further-vote-btn${ratings.top.userVote === -1 ? ' active' : ''}`}
                     onClick={() => handleVote('top', ratings.top.userVote === -1 ? 0 : -1)}
@@ -276,7 +288,10 @@ function FurtherLearning({ Question, selectedTopic }) {
       {/* Comments */}
       <p className="further-section-title">Comments</p>
       <div className="further-comments">
-        {comments.length === 0 && (
+        {commentsNotLoaded && (
+          <p className="further-comments-empty">Comments could not be loaded.</p>
+        )}
+        {!commentsNotLoaded && comments.length === 0 && (
           <p className="further-comments-empty">No comments yet. Be the first!</p>
         )}
         {comments.map(c => (
