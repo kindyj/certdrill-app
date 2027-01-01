@@ -19,7 +19,7 @@ const utcDay = (date) => Math.floor(new Date(date).getTime() / 86400000);
 const answeredThisUtcDay = (question) => utcDay(question.last_answered_at) === utcDay(new Date());
 
 function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode, onGenerateQuestion, generatingQuestion,
-  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading,
+  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading, loadFailed,
   onLimitReached, onQuestionsRead }) {
   const { authFetch } = useAuthFetch();
   const { generationPaused, paywall } = useRoles();
@@ -120,9 +120,13 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setAdminError(null);
   }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Another topic or domain takes the card away. A reload of the same topic's list does not.
   useEffect(() => {
-    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); setNextNotLoaded(false); prefetchRef.current = null; }
-  }, [selectedDomain]);
+    questionLoadRef.current += 1;
+    setRandomQuestion(null);
+    setNextNotLoaded(false);
+    prefetchRef.current = null;
+  }, [selectedDomain, selectedTopic]);
 
   if (!currentQuestion) {
     if (questionsLoading || loadingNext) {
@@ -134,7 +138,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       );
     }
     // Generate is for a topic that has run out, which is not known here, so it is not offered.
-    if (nextNotLoaded) {
+    if (nextNotLoaded || loadFailed) {
       return (
         <div className="study-empty">
           <span className="study-empty-icon">⚠️</span>
@@ -392,9 +396,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
+    const load = questionLoadRef.current;
     readJson(authFetch(url))
       .then(data => {
-        if (!data?.[0]) return;
+        if (questionLoadRef.current !== load || !data?.[0]) return;
         prefetchRef.current = { question: prepareQuestion(data[0]), allQuestions: data };
       })
       // Nothing was fetched ahead, so Next Question makes its own request.
@@ -457,7 +462,6 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
   // Whether the topic has nothing new for the learner. A limited user is sent one question at
   // a time, and one they have already answered today only when there is no new one to send.
-  // The list is empty while another topic loads, with the last topic's question on the card.
   const nothingNew = questions.length > 0 && (limited
     ? answeredThisUtcDay(currentQuestion)
     : questions.every(q => new Date(q.last_answered_at) > new Date('1970-01-02') || localAnsweredIds.has(q.id)));

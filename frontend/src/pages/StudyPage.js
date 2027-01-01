@@ -41,6 +41,11 @@ function Study() {
     () => localStorage.getItem('studySelectedTopic') || ''
   );
   const [questions, setQuestions] = useState([]);
+  // The first load of the topic, or of Study Everything, failed: not the same as no questions.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Replaced on each change of topic. A question list that arrives for an earlier selection is
+  // dropped.
+  const selectionRef = useRef({ topic: selectedTopic });
   const [loading, setLoading] = useState(false);
   const [batchGenerating, setBatchGenerating] = useState(false);
   const [batchProgress, setBatchProgress] = useState(0);
@@ -130,21 +135,6 @@ function Study() {
     }
   }, [selectedDomain]);
 
-  // Load random questions when Study Everything is selected
-  useEffect(() => {
-    if (selectedDomain !== 'all') return;
-    setLimitReached(null);
-    authFetch(`${process.env.REACT_APP_API_URL}/api/questions/random`)
-      .then(async (res) => {
-        const limit = await readDailyLimit(res);
-        if (limit) { setLimitReached(limit); return; }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setQuestions(await res.json());
-        countQuestionRead();
-      })
-      .catch((err) => console.error('Error fetching random questions:', err));
-  }, [selectedDomain]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Load topics when group changes
   useEffect(() => {
     if (selectedGroup) {
@@ -162,8 +152,12 @@ function Study() {
     }
   }, [selectedGroup]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load questions and goal when topic changes
+  // Load the topic's questions and goal, or Study Everything's questions
   useEffect(() => {
+    const selection = { topic: selectedTopic };
+    selectionRef.current = selection;
+    const moved = () => selectionRef.current !== selection;
+
     setGoalDate('');
     setStartDate('');
     setExtendOpen(false);
@@ -171,26 +165,38 @@ function Study() {
     setGoalError(null);
     setQuestions([]);
     setLimitReached(null);
-    if (!selectedTopic) return;
+    setLoadFailed(false);
+    setQuestionsLoading(isRandomMode || !!selectedTopic);
+    if (!isRandomMode && !selectedTopic) return;
 
-    setQuestionsLoading(true);
-
-    authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}/with-goal`)
+    const url = isRandomMode
+      ? `${process.env.REACT_APP_API_URL}/api/questions/random`
+      : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}/with-goal`;
+    authFetch(url)
       .then(async (res) => {
         const limit = await readDailyLimit(res);
-        // This answer carries no goal, so the goal section is hidden rather than shown as
-        // if none were set.
-        if (limit) { setLimitReached({ ...limit, goalUnread: true }); return; }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const { questions, goal } = await res.json();
-        setQuestions(questions);
+        if (limit) {
+          // The topic's answer carries no goal, so the goal section is hidden rather than
+          // shown as if none were set.
+          if (!moved()) setLimitReached({ ...limit, goalUnread: !isRandomMode });
+          return;
+        }
+        const data = await readJson(res);
+        // The server has counted the question, whether or not it is still wanted.
         countQuestionRead();
+        if (moved()) return;
+        if (isRandomMode) { setQuestions(data); return; }
+        const { questions, goal } = data;
+        setQuestions(questions);
         setGoalDate(goal.goal_date ? goal.goal_date.split('T')[0] : '');
         setStartDate(goal.start_date ? goal.start_date.split('T')[0] : '');
       })
-      .catch((err) => console.error('Error fetching topic data:', err))
-      .finally(() => setQuestionsLoading(false));
-  }, [selectedTopic]); // eslint-disable-line react-hooks/exhaustive-deps
+      .catch((err) => {
+        console.error('Error fetching questions:', err);
+        if (!moved()) setLoadFailed(true);
+      })
+      .finally(() => { if (!moved()) setQuestionsLoading(false); });
+  }, [selectedTopic, isRandomMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDomainChange = (e) => {
     const val = e.target.value;
@@ -225,12 +231,16 @@ function Study() {
   };
 
   const reloadQuestions = async () => {
+    // Generate was for a topic the learner has since left: its list is not asked for.
+    const left = () => selectionRef.current.topic !== selectedTopic;
+    if (left()) return;
     const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`);
     const limit = await readDailyLimit(res);
-    if (limit) { setLimitReached(limit); return; }
+    if (limit) { if (!left()) setLimitReached(limit); return; }
     if (!res.ok) return;
-    setQuestions(await res.json());
+    const data = await res.json();
     countQuestionRead();
+    if (!left()) setQuestions(data);
   };
 
   const handleGenerateQuestions = async () => {
@@ -820,6 +830,7 @@ function Study() {
               batchProgress={batchProgress}
               goalPace={goalPace}
               questionsLoading={questionsLoading}
+              loadFailed={loadFailed}
               onLimitReached={setLimitReached}
               onQuestionsRead={countQuestionRead}
             />
