@@ -11,21 +11,9 @@ const { isLimited, claimServes } = require('../functions/freeQuestionLimit');
 // pace bars. `best_confidence`, the highest rating ever given, only breaks ties in the
 // order and is not returned.
 
-const getQuestionsQuery = `
-WITH last_answered AS (
-    SELECT
-        question_id,
-        MAX(answered_at) AS last_answered_at,
-        MAX(confidence) AS best_confidence,
-        ${latestConfidence('user_answers')} AS last_confidence
-    FROM
-        user_answers
-    WHERE
-        user_id = $1
-    GROUP BY
-        question_id
-)
-SELECT
+// The columns both study queries return for a question. A field both routes should send
+// is added here. Each query must provide `q`, `t` (a topic) and `la` (last_answered).
+const STUDY_QUESTION_COLUMNS = `
     q.id,
     q.question_text,
     q.options,
@@ -44,7 +32,23 @@ SELECT
     q.key_terms,
     t.lab_guide_viable,
     COALESCE(la.last_answered_at, '1970-01-01') AS last_answered_at,
-    COALESCE(la.last_confidence, 0) AS last_confidence
+    COALESCE(la.last_confidence, 0) AS last_confidence`;
+
+const getQuestionsQuery = `
+WITH last_answered AS (
+    SELECT
+        question_id,
+        MAX(answered_at) AS last_answered_at,
+        MAX(confidence) AS best_confidence,
+        ${latestConfidence('user_answers')} AS last_confidence
+    FROM
+        user_answers
+    WHERE
+        user_id = $1
+    GROUP BY
+        question_id
+)
+SELECT${STUDY_QUESTION_COLUMNS}
 FROM
     topic_questions tq   -- the questions this topic serves, its own and shared ones
 JOIN
@@ -88,17 +92,11 @@ WITH last_answered AS (
     WHERE user_id = $1
     GROUP BY question_id
 )
-SELECT
-    q.id, q.question_text, q.options, q.correct_answer, q.explanation,
-    q.incorrect_explanations, q.topic_id, q.youtube_keywords,
-    q.youtube_link, q.short_youtube_video, q.lab_guide,
-    q.last_validated, q.last_validity_note, q.docs_url, q.key_terms,
-    COALESCE(la.last_answered_at, '1970-01-01') AS last_answered_at,
-    COALESCE(la.last_confidence, 0)              AS last_confidence,
+SELECT${STUDY_QUESTION_COLUMNS},
+    -- Study Everything mixes topics, so each question also names where it is from.
     t.name            AS topic_name,
     g.name            AS group_name,
-    d.name            AS domain_name,
-    t.lab_guide_viable
+    d.name            AS domain_name
 FROM questions q
 LEFT  JOIN last_answered la ON q.id = la.question_id
 INNER JOIN topics  t ON q.topic_id  = t.id
