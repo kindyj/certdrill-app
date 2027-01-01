@@ -5,12 +5,15 @@ const { EventEmitter } = require('node:events');
 
 // Who may delete a question (routes/deleteQuestion.js) and who may delete
 // someone else's comment (routes/questionComments.js): a caller whose oid holds
-// the 'admin' role in user_roles. ADMIN_OIDS is not consulted when unset.
+// the 'admin' role in user_roles. The ADMIN_OIDS variable grants nothing.
 // The real middleware/adminOnly runs; only the database is faked, and it
 // answers the role lookup from a set of oids.
 
+require('express-async-errors'); // as server.js does, before any router is made
+
 const makeDeleteQuestionRouter = require('./deleteQuestion');
 const makeQuestionCommentsRouter = require('./questionComments');
+const errorHandler = require('../middleware/errorHandler');
 
 const ADMIN_OID = 'oid-with-admin-role';
 const PLAIN_OID = 'oid-without-admin-role';
@@ -59,6 +62,7 @@ async function request(auth, mount, method, path) {
   app.use(express.json());
   app.use((req, _res, next) => { req.auth = claims; next(); }); // stands in for middleware/auth
   mount(app);
+  app.use(errorHandler);
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   try {
@@ -72,15 +76,19 @@ async function request(auth, mount, method, path) {
   }
 }
 
-async function withoutAdminOidsEnv(fn) {
+async function withAdminOidsEnv(value, fn) {
   const before = process.env.ADMIN_OIDS;
-  delete process.env.ADMIN_OIDS;
+  if (value === undefined) delete process.env.ADMIN_OIDS;
+  else process.env.ADMIN_OIDS = value;
   try {
     return await fn();
   } finally {
-    if (before !== undefined) process.env.ADMIN_OIDS = before;
+    if (before === undefined) delete process.env.ADMIN_OIDS;
+    else process.env.ADMIN_OIDS = before;
   }
 }
+
+const withoutAdminOidsEnv = (fn) => withAdminOidsEnv(undefined, fn);
 
 const deleteQuestion = (auth, pool) => request(
   auth,
@@ -144,32 +152,33 @@ test('comment delete: the author deletes their own comment without the admin rol
   assert.equal(pool.state.deletedComments, 1);
 });
 
-test('question delete: a failed role lookup denies a caller who is not in ADMIN_OIDS', async () => {
-  const pool = fakePool({ roleLookupFails: true });
-  const res = await withoutAdminOidsEnv(() => deleteQuestion(ADMIN_OID, pool));
+test('question delete: a caller listed in ADMIN_OIDS without the admin role gets 403', async () => {
+  const pool = fakePool({ adminOids: [] });
+  const res = await withAdminOidsEnv(ADMIN_OID, () => deleteQuestion(ADMIN_OID, pool));
   assert.equal(res.status, 403);
   assert.equal(pool.state.deletedQuestions, 0);
 });
 
-test('comment delete: a failed role lookup denies a caller who is neither author nor in ADMIN_OIDS', async () => {
-  const pool = fakePool({ roleLookupFails: true });
-  const res = await withoutAdminOidsEnv(() => deleteComment(PLAIN_OID, pool));
+test('comment delete: a caller listed in ADMIN_OIDS without the admin role gets 403', async () => {
+  const pool = fakePool({ adminOids: [] });
+  const res = await withAdminOidsEnv(PLAIN_OID, () => deleteComment(PLAIN_OID, pool));
   assert.equal(res.status, 403);
   assert.equal(pool.state.deletedComments, 0);
 });
 
-test('question delete: with the role lookup failing, a caller listed in ADMIN_OIDS is still allowed', async () => {
+test('question delete: a failed role lookup answers 500 and deletes nothing, whatever ADMIN_OIDS lists', async () => {
   const pool = fakePool({ roleLookupFails: true });
-  const before = process.env.ADMIN_OIDS;
-  process.env.ADMIN_OIDS = ADMIN_OID;
-  try {
-    const res = await deleteQuestion(ADMIN_OID, pool);
-    assert.equal(res.status, 200);
-    assert.equal(pool.state.deletedQuestions, 1);
-  } finally {
-    if (before === undefined) delete process.env.ADMIN_OIDS;
-    else process.env.ADMIN_OIDS = before;
-  }
+  const res = await withAdminOidsEnv(ADMIN_OID, () => deleteQuestion(ADMIN_OID, pool));
+  assert.equal(res.status, 500);
+  assert.equal(pool.state.deletedQuestions, 0);
+  assert.equal(pool.state.connects, 0);
+});
+
+test('comment delete: a failed role lookup answers 500 and deletes nothing, whatever ADMIN_OIDS lists', async () => {
+  const pool = fakePool({ roleLookupFails: true });
+  const res = await withAdminOidsEnv(PLAIN_OID, () => deleteComment(PLAIN_OID, pool));
+  assert.equal(res.status, 500);
+  assert.equal(pool.state.deletedComments, 0);
 });
 
 test('question delete: a token with only a sub claim is checked by that sub', async () => {

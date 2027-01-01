@@ -80,18 +80,14 @@ function checkQuota(pool, endpoint, limit) {
         try {
             const callerOid = req.auth?.oid || req.auth?.sub;
 
-            // Check DB roles (primary) then env var fallback — mirrors adminOnly.js
+            // The admin role in user_roles, as in adminOnly.js. A failed lookup answers 500.
             let isAdmin = false;
             if (callerOid) {
                 const { rows: roleRows } = await pool.query(
                     'SELECT 1 FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.azure_oid = $1 AND ur.role = $2',
                     [callerOid, 'admin']
                 );
-                if (roleRows.length) isAdmin = true;
-                if (!isAdmin) {
-                    const adminOids = (process.env.ADMIN_OIDS || '').split(',').map(s => s.trim()).filter(Boolean);
-                    if (adminOids.includes(callerOid)) isAdmin = true;
-                }
+                isAdmin = roleRows.length > 0;
             }
 
             const userId = await resolveUser(req, pool);
