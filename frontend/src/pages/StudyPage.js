@@ -22,11 +22,8 @@ function Study() {
   // Set once the server answers that no question is left today; the upgrade prompt then
   // takes the place of the question.
   const [limitReached, setLimitReached] = useState(null);
-  // How many times the server has been asked for questions, and how many of the ones it
-  // sent are new today and have not been on the card yet. Both feed the count of questions
-  // left today.
+  // How many times the server has been asked for questions.
   const [questionReads, setQuestionReads] = useState(0);
-  const [unseenCount, setUnseenCount] = useState(0);
 
   const [domains, setDomains] = useState([]);
   const [selectedDomain, setSelectedDomain] = useState(
@@ -553,16 +550,11 @@ function Study() {
     setExtendDate('');
   };
 
-  // Questions already sent but not shown yet are still left for the learner to study.
-  const questionsLeft = limited && !limitReached && Number.isFinite(paywall.limit - paywall.served)
-    ? Math.min(paywall.limit, Math.max(0, paywall.limit - paywall.served) + unseenCount)
-    : null;
-
   const selectedTopicObj = topics.find((t) => t.id === parseInt(selectedTopic, 10));
   const daysRemaining = goalDate ? Math.floor((new Date(goalDate) - new Date()) / (1000 * 60 * 60 * 24)) : null;
 
   const goalPace = (() => {
-    // A limited user's list is cut to the day's allowance, so it says nothing about readiness.
+    // A limited user is sent one question at a time, which says nothing about readiness.
     if (limited || !goalDate || !startDate || questions.length === 0) return null;
     // Parse as local midnight to avoid UTC offset shifting the date by a day
     const parseLocal = (str) => {
@@ -798,9 +790,9 @@ function Study() {
             ☰ Topics
           </button>
           <Link to="/faq" className="study-help-link">? Help</Link>
-          {questionsLeft !== null && (
-            <p className="study-questions-left">
-              <strong>{questionsLeft} of {paywall.limit}</strong> free questions left today
+          {limited && !limitReached && (
+            <p className="study-questions-used">
+              <strong>{paywall.served} of {paywall.limit}</strong> used today
             </p>
           )}
           {limitReached ? (
@@ -821,8 +813,6 @@ function Study() {
               questionsLoading={questionsLoading}
               onLimitReached={setLimitReached}
               onQuestionsRead={countQuestionRead}
-              onUnseenChange={setUnseenCount}
-              noneLeftToday={questionsLeft === 0}
             />
           )}
         </main>
