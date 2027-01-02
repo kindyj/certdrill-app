@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router';
 import './HomePage.css';
+import { readJson } from '../api/readJson';
 
 const features = [
     {
@@ -47,17 +48,33 @@ function DailyQuestionSection() {
     const [dailyQ, setDailyQ] = useState(null);
     const [selectedAnswer, setSelectedAnswer] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [loadFailed, setLoadFailed] = useState(false);
 
     useEffect(() => {
-        fetch(`${process.env.REACT_APP_API_URL || 'http://localhost:3001'}/api/daily-question`)
-            .then(r => r.json())
+        readJson(fetch(`${process.env.REACT_APP_API_URL || 'http://localhost:3001'}/api/daily-question`))
             .then(data => {
                 setDailyQ(data);
                 setLoading(false);
             })
-            .catch(() => setLoading(false));
+            .catch((err) => {
+                console.error('Error fetching the daily question:', err);
+                setLoadFailed(true);
+                setLoading(false);
+            });
     }, []);
 
+    if (loadFailed) {
+        return (
+            <>
+                <hr className="home-section-divider" />
+                <div className="hp-daily-section">
+                    <p className="hp-daily-breadcrumb">
+                        The daily question could not be loaded. Reload the page to try again.
+                    </p>
+                </div>
+            </>
+        );
+    }
     if (loading || !dailyQ) return null;
 
     const options = dailyQ.options;

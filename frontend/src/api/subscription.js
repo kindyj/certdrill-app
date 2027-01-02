@@ -1,6 +1,7 @@
 // Everything the frontend knows about the paywall's API: field names, statuses, error codes
 // and the words shown for each. Components use what this module returns and never read a
 // paywall response themselves.
+import { readJson } from './readJson';
 import { settleWrite } from './settleWrite';
 
 const API = process.env.REACT_APP_API_URL;
@@ -43,8 +44,7 @@ export async function fetchPaywallOnForVisitor() {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
-    const res = await fetch(`${API}/health`, { signal: controller.signal });
-    const body = await res.json();
+    const body = await readJson(fetch(`${API}/health`, { signal: controller.signal }));
     return body?.paywall === 'on';
   } catch {
     return false;

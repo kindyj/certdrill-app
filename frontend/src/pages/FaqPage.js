@@ -108,7 +108,7 @@ function FaqPage() {
                     <details className="faq-item">
                         <summary className="faq-question">What is Study Everything?</summary>
                         <div className="faq-answer">
-                            <p>Select <strong>✦ Study Everything</strong> from the domain dropdown to study across all topics at once. CertDrill picks questions you haven't seen recently or rated low-confidence, regardless of which topic they belong to.</p>
+                            <p>Select <strong>✦ Study Everything</strong> from the domain dropdown to study across all topics at once. CertDrill shows questions that are due for review first. After that, questions you have never rated, or have only ever rated low, come ahead of ones you have rated higher, in a random order. Which topic a question belongs to makes no difference.</p>
                         </div>
                     </details>
 
@@ -179,7 +179,7 @@ function FaqPage() {
                     <details className="faq-item">
                         <summary className="faq-question">What are Study Goals?</summary>
                         <div className="faq-answer">
-                            <p>You can set a target date and topic on the Profile page (or directly in the study sidebar). CertDrill tracks whether you're on pace to complete it and shows an Exam Readiness bar.</p>
+                            <p>On the Study page, choose a topic and set a target date in the sidebar. CertDrill tracks whether you're on pace and shows an Exam Readiness bar there. Your goals are also listed on the Profile page.</p>
                         </div>
                     </details>
 
