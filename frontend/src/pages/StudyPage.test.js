@@ -8,8 +8,9 @@ const mockAuthFetch = jest.fn();
 jest.mock('../hooks/useAuthFetch', () => ({
   useAuthFetch: () => ({ authFetch: mockAuthFetch }),
 }));
+let mockGenerationPaused = false;
 jest.mock('../context/RolesContext', () => ({
-  useRoles: () => ({ isAdmin: false, generationPaused: false }),
+  useRoles: () => ({ isAdmin: false, generationPaused: mockGenerationPaused }),
 }));
 jest.mock('react-router', () => ({
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
@@ -62,6 +63,7 @@ async function show() {
 beforeEach(() => {
   unexpected = [];
   calls = [];
+  mockGenerationPaused = false;
   mockAuthFetch.mockReset();
   localStorage.clear();
 });
@@ -228,4 +230,36 @@ test('a goal reset that gets no response keeps the goal and says so', async () =
   await click(button(c, 'Reset'));
   expect(alerts(c)).toEqual(['The goal was not reset. Please try again.']);
   expect(text(c)).toContain('Goal: 2027-03-01');
+});
+
+const topicInput = (c) => find(c, 'input[placeholder="Topic name\u2026"]');
+
+test('the Add Topic form is shown while generation runs', async () => {
+  serve();
+  const c = await show();
+  expect(topicInput(c)).not.toBeNull();
+  expect(button(c, 'Add')).not.toBeNull();
+});
+
+test('the Add Topic form is hidden while generation is paused', async () => {
+  mockGenerationPaused = true;
+  serve();
+  const c = await show();
+  expect(topicInput(c)).toBeNull();
+  expect(button(c, 'Add')).toBeNull();
+  expect(text(c)).not.toContain('Add Topic');
+});
+
+test('a topic refused because of a pause shows the sentence from the server', async () => {
+  const alert = jest.spyOn(window, 'alert').mockImplementation(() => {});
+  serve({
+    'POST /api/topics/chatgpt': [
+      () => reply(503, { error: 'Adding new topics is paused right now.', code: 'generation_paused' }),
+    ],
+  });
+  const c = await show();
+  await changeValue(topicInput(c), 'Kubernetes');
+  await click(button(c, 'Add'));
+  expect(alert.mock.calls).toEqual([['Error: Adding new topics is paused right now.']]);
+  alert.mockRestore();
 });

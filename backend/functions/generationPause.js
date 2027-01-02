@@ -1,4 +1,4 @@
-// generationPause.js — the kill switch for NEW question generation.
+// generationPause.js — the kill switch for NEW question generation and new topics.
 //
 // One env var, QUESTION_GENERATION_PAUSED, read at CALL time (never cached at
 // require time) so flipping the App Service setting takes effect on the next
@@ -15,6 +15,9 @@
 //      minutes, which would read like an outage.
 //   3. routes/newQuestion.js — so a studying user who runs out of questions gets
 //      an instant, explicit 503 the UI can render, not a generic failure.
+//
+// routes/newTopic.js checks it too and answers its own 503: a topic added while
+// paused could not be filled. It creates no question, so layer 1 does not cover it.
 //
 // Layers 2 and 3 are ergonomics. Layer 1 is the guarantee. Do not remove layer 1
 // on the grounds that the callers already check — a new caller would not.
@@ -70,4 +73,8 @@ class GenerationPausedError extends Error {
 const PAUSED_MESSAGE =
     'New question generation is paused right now. Everything already in the question bank still works.';
 
-module.exports = { isGenerationPaused, GenerationPausedError, PAUSED_MESSAGE, PAUSE_ENV };
+/** The same, for a request to add a topic. */
+const TOPIC_PAUSED_MESSAGE =
+    'Adding new topics is paused right now. Everything already in the question bank still works.';
+
+module.exports = { isGenerationPaused, GenerationPausedError, PAUSED_MESSAGE, TOPIC_PAUSED_MESSAGE, PAUSE_ENV };
