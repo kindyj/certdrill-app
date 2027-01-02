@@ -263,6 +263,15 @@ test.each([
   expect(text(c)).not.toContain('No questions found.');
 });
 
+test.each([
+  ['a 500', () => reply(500, { error: 'Database query error' })],
+  ['no response', () => networkError()],
+])('a first load that ends in %s offers no goal to set', async (_, answer) => {
+  serve({ 'GET /api/questions/3/with-goal': [answer] });
+  const c = await show();
+  expect(text(c)).not.toContain('Set exam goal date');
+});
+
 test('a topic chosen after a right answer was typed shows its own question', async () => {
   serve({
     'GET /api/questions/3/with-goal': [withGoal([question(1)])],
