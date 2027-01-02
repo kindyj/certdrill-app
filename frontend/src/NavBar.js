@@ -29,6 +29,11 @@ function NavBarThing() {
 
     useEffect(() => {
         document.documentElement.setAttribute('data-theme', theme);
+        // The browser's toolbar takes the navigation bar's colour. --color-bg is that colour
+        // without the bar's transparency, which a toolbar cannot show.
+        const colour = getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim();
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && colour) meta.setAttribute('content', colour);
     }, [theme]);
 
     useEffect(() => {
@@ -132,6 +137,15 @@ function NavBarThing() {
                             </button>
                         </li>
                     )}
+                    <li className="navbar-theme-item">
+                        <button
+                            type="button"
+                            className="navbar-link navbar-theme-item-btn"
+                            onClick={() => { setMenuOpen(false); handleToggleTheme(); }}
+                        >
+                            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+                        </button>
+                    </li>
                     <InstallAppItem onSelect={() => setMenuOpen(false)} />
                 </ul>
 
