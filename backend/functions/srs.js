@@ -49,7 +49,7 @@ async function scheduleOnAnswer(pool, userId, questionId, isCorrect) {
   }
   await pool.query(
     `INSERT INTO user_question_srs (user_id, question_id, srs_interval_days, next_review_at, updated_at)
-     VALUES ($1, $2, $3, NOW() + ($3::text || ' days')::interval, NOW())
+     VALUES ($1, $2, $3::int, NOW() + make_interval(days => $3::int), NOW())
      ON CONFLICT (user_id, question_id) DO NOTHING`,
     [userId, questionId, UNRATED_CORRECT_DAYS]
   );
@@ -67,7 +67,7 @@ async function scheduleOnConfidence(pool, userId, questionId, confidence) {
   const interval = intervalForConfidence(previousIntervalDays, confidence);
   await pool.query(
     `INSERT INTO user_question_srs (user_id, question_id, srs_interval_days, next_review_at, updated_at)
-     VALUES ($1, $2, $3, NOW() + ($3::text || ' days')::interval, NOW())
+     VALUES ($1, $2, $3::int, NOW() + make_interval(days => $3::int), NOW())
      ON CONFLICT (user_id, question_id)
      DO UPDATE SET srs_interval_days = EXCLUDED.srs_interval_days,
                    next_review_at    = EXCLUDED.next_review_at,
