@@ -8,6 +8,7 @@ const makeDomains = require('./domains');
 const makeGroups = require('./groups');
 const makeAdminQuestions = require('./adminQuestions');
 const makeMe = require('./me');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Regression suite for #68: each route must reject a non-string request field with
 // 400 before calling a string method on it. Each test drives the real route factory
@@ -37,8 +38,7 @@ async function startServer(routerFactory, pool, auth = { oid: 'admin-oid' }) {
   app.use(express.json());
   app.use((req, _res, next) => { req.auth = auth; next(); }); // stands in for middleware/auth
   app.use('/api', routerFactory(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 

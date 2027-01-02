@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
 const { setupDailyQuestion } = require('./dailyQuestion');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // GET /api/daily-question against PostgreSQL (see ../functions/testDatabase.testutil.js),
 // because the choice of question is made in SQL. Each test sets the clock with
@@ -81,7 +82,7 @@ async function withApp(t, fn) {
             const app = express();
             app.use((_req, _res, next) => { arrivals += 1; next(); });
             setupDailyQuestion(app, pool);
-            const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+            const server = await listenForFetch(app, '127.0.0.1');
             servers.push(server);
             const url = `http://127.0.0.1:${server.address().port}/api/daily-question`;
             const send = async () => {

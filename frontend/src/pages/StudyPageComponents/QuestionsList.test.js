@@ -1227,7 +1227,8 @@ describe('the quality warning', () => {
 
 describe('replacing a question', () => {
   const INCOMPLETE = { ...QUESTION, explanation: '' };
-  const NOT_DELETED = 'The question was not deleted, so no new question was generated. Please try again.';
+  const NOT_DELETED = 'Question 7 was not deleted, so no new question was generated. Please try again.';
+  const NOT_KNOWN = 'No reply arrived, so question 7 may or may not have been deleted. No new question was generated. Reload the page to check.';
 
   // An admin answers a question with a missing explanation, so Replace shows, and confirms the delete.
   async function revealForReplace(deleteReply) {
@@ -1261,14 +1262,14 @@ describe('replacing a question', () => {
     expect(replaceButton(c)).not.toBeNull();
   });
 
-  test('a delete that gets no response stops Replace: nothing is generated, the question stays, and the admin is told', async () => {
+  test('a delete that gets no response stops Replace: nothing is generated, and the admin is told it may have happened', async () => {
     const { c, onGenerateQuestion } = await revealForReplace(() => networkError());
     await click(replaceButton(c));
 
     expect(count('DELETE /api/questions/7')).toBe(1);
     expect(onGenerateQuestion).not.toHaveBeenCalled();
     expect(window.alert).toHaveBeenCalledTimes(1);
-    expect(window.alert).toHaveBeenCalledWith(NOT_DELETED);
+    expect(window.alert).toHaveBeenCalledWith(NOT_KNOWN);
     expect(text(c)).toContain('Which port does HTTPS use by default?');
     expect(replaceButton(c)).not.toBeNull();
   });
@@ -1279,7 +1280,7 @@ describe('replacing a question', () => {
 
     expect(onGenerateQuestion).not.toHaveBeenCalled();
     expect(window.alert).toHaveBeenCalledWith(
-      'This question had already been deleted, so no new question was generated. Reload the page to see the current questions.'
+      'Question 7 had already been deleted, so no new question was generated. Reload the page to see the current questions.'
     );
   });
 
@@ -1299,7 +1300,7 @@ describe('replacing a question', () => {
     expect(onGenerateQuestion).not.toHaveBeenCalled();
   });
 
-  test('a delete that gets no reply within 15 seconds ends with the message, and Replace can be used again', async () => {
+  test('a delete that gets no reply within 15 seconds says it may have happened, and Replace can be used again', async () => {
     const { c, onGenerateQuestion } = await revealForReplace(untilAborted);
     jest.useFakeTimers();
     await clickNow(replaceButton(c));
@@ -1310,7 +1311,7 @@ describe('replacing a question', () => {
     await act(async () => { jest.advanceTimersByTime(1); });
     await flushPromises();
 
-    expect(window.alert).toHaveBeenCalledWith('The question was not deleted, so no new question was generated. The request timed out. Please try again.');
+    expect(window.alert).toHaveBeenCalledWith(NOT_KNOWN);
     expect(replaceButton(c).disabled).toBe(false);
     expect(onGenerateQuestion).not.toHaveBeenCalled();
   });

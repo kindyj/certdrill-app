@@ -1,7 +1,7 @@
 import React from 'react';
 import Study from './StudyPage';
 import {
-  render, settle, click, changeValue, button, find, selectHolding, text, reply, deferred, networkError,
+  render, settle, click, changeValue, submit, button, find, selectHolding, text, reply, deferred, networkError,
 } from '../testing/dom.testutil';
 
 // What Study shows when a question list arrives for a topic the learner has left, is empty,
@@ -70,6 +70,11 @@ const pickDomain = (c, id) => changeValue(selectHolding(c, 'all'), id);
 async function arrive(pending, status, body) {
   pending.resolve(await reply(status, body));
   await settle();
+}
+
+async function typeAnswer(c, answer) {
+  await changeValue(find(c, '.study-answer-input'), answer);
+  await submit(find(c, '.study-answer-form'));
 }
 
 async function answerCurrent(c) {
@@ -265,4 +270,58 @@ test.each([
   serve({ 'GET /api/questions/3/with-goal': [answer] });
   const c = await show();
   expect(text(c)).not.toContain('Set exam goal date');
+});
+
+test('a topic chosen after a right answer was typed shows its own question', async () => {
+  serve({
+    'GET /api/questions/3/with-goal': [withGoal([question(1)])],
+    'GET /api/questions/4/with-goal': [withGoal([question(2)])],
+    'POST /api/compute-similarity': [() => reply(200, { similarity: 0.95 })],
+  });
+  const c = await show();
+  await typeAnswer(c, 'yes');
+  expect(text(c)).toContain('95% match');
+  await pickTopic(c, '4');
+  await settle();
+  expect(text(c)).toContain('Question number 2?');
+  expect(text(c)).not.toContain('% match');
+});
+
+test.each([
+  ['before the new topic has loaded', async () => {}],
+  ['after the new topic has loaded', async (next) => arrive(next, 200, { questions: [question(2)], goal: {} })],
+])('an answer check that returns %s does not reach the new topic', async (_, before) => {
+  const check = deferred();
+  const next = deferred();
+  serve({
+    'GET /api/questions/3/with-goal': [withGoal([question(1)])],
+    'GET /api/questions/4/with-goal': [() => next.promise],
+    'POST /api/compute-similarity': [() => check.promise],
+  });
+  const c = await show();
+  await typeAnswer(c, 'yes');
+  await pickTopic(c, '4');
+  await before(next);
+  const sent = calls.length;
+  await arrive(check, 200, { similarity: 0.95 });
+  expect(calls.slice(sent)).toEqual([]);
+  await arrive(next, 200, { questions: [question(2)], goal: {} });
+  expect(text(c)).toContain('Question number 2?');
+  expect(text(c)).not.toContain('Submit Answer');
+});
+
+test('YouTube links that arrive after an empty topic was chosen leave it empty', async () => {
+  const links = deferred();
+  serve({
+    'GET /api/questions/3/with-goal': [withGoal([{ ...question(1), youtube_link: null }])],
+    'GET /api/questions/4/with-goal': [withGoal([])],
+    'POST /api/questions/1/fetch-youtube': [() => links.promise],
+  });
+  const c = await show();
+  await answerCurrent(c);
+  await click(button(c, 'Fetch YouTube'));
+  await pickTopic(c, '4');
+  await arrive(links, 200, { youtube_link: 'a', short_youtube_video: 'b' });
+  expect(text(c)).toContain(EMPTY);
+  expect(button(c, GENERATE)).toBeTruthy();
 });

@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Why this file exists: PATCH /api/admin/topics/:id used to regenerate the topic
 // embedding — a PAID OpenAI call — whenever `name` was merely PRESENT in the request
@@ -70,8 +71,7 @@ async function patchTopic(pool, body) {
   const app = express();
   app.use(express.json());
   app.use('/api', makeAdminTopicsRouter(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/topics/1`, {
       method: 'PATCH',
