@@ -238,6 +238,9 @@
    there and is in the menu. */
 .navbar-links .navbar-manage-item { display: none; }
 
+/* The menu's theme entry: on wide screens the toggle is in the bar, beside the scale buttons. */
+.navbar-links .navbar-theme-item { display: none; }
+
 .navbar-message {
     position: absolute;
     top: 62px;
@@ -317,6 +320,7 @@
 
     .navbar-links .navbar-link {
         display: block;
+        box-sizing: border-box;
         padding: 12px 20px;
         width: 100%;
         border-radius: 0;
@@ -334,9 +338,16 @@
 
     .navbar-links .navbar-manage-item { display: block; }
 
-    .navbar-links .navbar-manage-btn {
-        box-sizing: border-box;
+    .navbar-links .navbar-manage-btn { text-align: left; }
+
+    .navbar-links .navbar-theme-item { display: block; }
+
+    .navbar-theme-item-btn {
+        background: none;
+        border: none;
+        font-family: 'Outfit', sans-serif;
         text-align: left;
+        cursor: pointer;
     }
 }
 
@@ -348,7 +359,6 @@
     .navbar-links .navbar-install-item { display: block; }
 
     .navbar-links .navbar-install-btn {
-        box-sizing: border-box;
         background: none;
         border: none;
         color: var(--color-accent);

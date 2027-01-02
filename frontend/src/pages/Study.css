@@ -462,6 +462,7 @@
 
 .study-answer-input {
     flex: 1;
+    min-width: 0;
     background: var(--color-input-bg);
     border: 1px solid var(--color-border-md);
     border-radius: 9px;
@@ -1669,25 +1670,22 @@
     /* Sidebar becomes a fixed off-canvas drawer */
     .study-sidebar {
         position: fixed !important;
-        left: -280px;
+        left: 0;
+        /* Closed: off screen by its own width, padding and border included. */
+        transform: translateX(-100%);
         top: 62px;
         width: 268px;
         height: calc(100vh - 62px);
         z-index: 200;
-        transition: left 0.28s ease;
+        transition: transform 0.28s ease;
         box-shadow: none;
         background: var(--color-bg);
     }
 
     .study-sidebar--open {
-        left: 0;
+        transform: none;
         box-shadow: 4px 0 24px rgba(0,0,0,0.4);
     }
-
-    /* The drawer is 309px wide with its padding and border, so -280px leaves its edge over the
-       text. Moved fully off the screen here only where the daily count or the upgrade prompt
-       is shown; drop this rule once the drawer's own offset is corrected. */
-    .study-page--limited .study-sidebar:not(.study-sidebar--open) { left: -309px; }
 
     /* Overlay backdrop */
     .study-sidebar-overlay {
@@ -1783,7 +1781,6 @@
 
     .study-answer-input {
         flex: 1 1 100%;
-        min-width: 0;
     }
 
     .study-answer-form .study-btn-primary {
