@@ -448,6 +448,7 @@ function Study() {
     if (!pendingTopicPayload) return;
     setAddingTopic(true);
     setSimilarTopicsWarning(null);
+    setWrongGroupWarning(null);
     try {
       const response = await authFetch(`${process.env.REACT_APP_API_URL}/api/topics/chatgpt`, {
         method: 'POST',
@@ -736,7 +737,7 @@ function Study() {
           )}
 
           {/* Goal section */}
-          {selectedTopic && !limitReached?.goalUnread && (
+          {selectedTopic && !limitReached?.goalUnread && !loadFailed && (
             <>
               <hr className="study-sidebar-divider" />
               {goalDate ? (
