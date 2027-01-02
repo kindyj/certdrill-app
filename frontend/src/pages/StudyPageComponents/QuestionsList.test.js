@@ -147,6 +147,8 @@ async function clickNow(element) {
 const ANSWERED = { ...QUESTION, last_answered_at: '2026-12-01T00:00:00Z' };
 const ANSWERED_OTHER = { ...OTHER_QUESTION, last_answered_at: '2026-12-01T00:00:00Z' };
 
+const realConfirm = window.confirm;
+
 beforeEach(() => {
   unexpected = [];
   calls = [];
@@ -157,6 +159,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  window.confirm = realConfirm;
   if (view) view.unmount();
   view = null;
   expect(unexpected).toEqual([]);
@@ -757,6 +760,56 @@ describe('rating confidence', () => {
     expect(text(c)).toContain('Correct!');
   }
 
+  test('a rating that gets no reply within 15 seconds says so and frees the buttons', async () => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 150 }),
+      'POST /api/confidence/7': untilAborted,
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    jest.useFakeTimers();
+    await clickNow(button(c, 'High'));
+
+    await act(async () => { jest.advanceTimersByTime(14999); });
+    await flushPromises();
+    expect(button(c, 'High').disabled).toBe(true);
+    expect(text(c)).not.toContain('was not saved');
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await flushPromises();
+
+    expect(alerts(c)).toEqual(['Your confidence rating was not saved. The request timed out. Please try again.']);
+    expect(button(c, 'High').disabled).toBe(false);
+  });
+
+  // A browser takes focus off a button that is disabled; jsdom does not, so the test does.
+  function loseFocus() {
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    elsewhere.focus();
+    elsewhere.remove();
+  }
+
+  test.each([
+    ['goes back to the button after a rejected rating', false],
+    ['stays where the learner put it during the save', true],
+  ])('focus %s', async (_, movedAway) => {
+    const pending = deferred();
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 151 }),
+      'POST /api/confidence/7': () => pending.promise,
+    });
+    const c = await show();
+    await answerCorrectly(c);
+    button(c, 'Medium').focus();
+    await click(button(c, 'Medium'));
+    loseFocus();
+    const flag = button(c, '⚑ Flag an issue');
+    if (movedAway) flag.focus();
+
+    pending.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    await settle();
+    expect(document.activeElement).toBe(movedAway ? flag : button(c, 'Medium'));
+  });
+
   test('a rating that fails after the learner has moved on is not reported on the next question', async () => {
     const rating = deferred();
     const c = await rateThenMoveOn(rating);
@@ -932,6 +985,26 @@ describe('the confidence in each question is its latest state', () => {
     await click(button(c, 'Load More Questions'));
     await submit(c, '22');
     expect(text(c)).toContain('Previous: 2');
+  });
+
+  test.each([
+    ['Study Everything', true, 'GET /api/questions/random'],
+    ['a topic', false, 'GET /api/questions/3'],
+  ])('in %s, rating a question outside the loaded list leaves the total and its "/ N" on that list', async (_, isRandomMode, read) => {
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 147 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 148 }),
+      [read]: () => reply(200, [{ ...ANSWERED_OTHER, last_confidence: 2 }]),
+      'POST /api/confidence/8': saved,
+    });
+    const c = await show({ questions: [ANSWERED], isRandomMode, goalPace: { timePct: 1 } });
+    await submit(c, '443');
+    await click(button(c, 'Next Question →'));
+    await submit(c, '22');
+    await click(button(c, 'High'));
+    expect(text(c)).toContain('Confidence recorded ✓');
+    expect(total(c)).toContain('1 / 3');
+    expect(total(c)).toContain("1 / 3Today's Goal");
   });
 
   test('a wrong answer that saves after the learner has moved on still counts in the total', async () => {
@@ -1198,6 +1271,48 @@ describe('replacing a question', () => {
     expect(window.alert).toHaveBeenCalledWith(NOT_DELETED);
     expect(text(c)).toContain('Which port does HTTPS use by default?');
     expect(replaceButton(c)).not.toBeNull();
+  });
+
+  test('a delete answering 404 generates nothing and says the question is already gone', async () => {
+    const { c, onGenerateQuestion } = await revealForReplace(() => reply(404, { success: false, message: 'No question found with the given ID' }));
+    await click(replaceButton(c));
+
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledWith(
+      'This question had already been deleted, so no new question was generated. Reload the page to see the current questions.'
+    );
+  });
+
+  test('Replace is disabled while its delete is in flight, and one click deletes once', async () => {
+    const pending = deferred();
+    const { c, onGenerateQuestion } = await revealForReplace(() => pending.promise);
+    await click(replaceButton(c));
+
+    const working = button(find(c, '.study-quality-warning'), 'Working…');
+    expect(working.disabled).toBe(true);
+    await click(working);
+    expect(count('DELETE /api/questions/7')).toBe(1);
+
+    pending.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    await settle();
+    expect(replaceButton(c).disabled).toBe(false);
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
+  });
+
+  test('a delete that gets no reply within 15 seconds ends with the message, and Replace can be used again', async () => {
+    const { c, onGenerateQuestion } = await revealForReplace(untilAborted);
+    jest.useFakeTimers();
+    await clickNow(replaceButton(c));
+
+    await act(async () => { jest.advanceTimersByTime(14999); });
+    await flushPromises();
+    expect(window.alert).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await flushPromises();
+
+    expect(window.alert).toHaveBeenCalledWith('The question was not deleted, so no new question was generated. The request timed out. Please try again.');
+    expect(replaceButton(c).disabled).toBe(false);
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
   });
 
   test('a delete the server confirms asks for a new question', async () => {
