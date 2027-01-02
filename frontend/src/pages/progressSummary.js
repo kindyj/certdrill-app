@@ -1,5 +1,5 @@
 function points(n) {
-  return `${n} ${Math.abs(n) === 1 ? 'point' : 'points'}`;
+  return `${n} ${n === 1 ? 'point' : 'points'}`;
 }
 
 function changeText(delta) {

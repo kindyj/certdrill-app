@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // The pause state has to reach the UI, or the UI keeps offering buttons that
 // cannot work — including "Replace", which deletes the current question before
@@ -27,8 +28,7 @@ const startServer = async () => {
     const pool = fakePool();
     app.use('/api', (req, _res, next) => { req.auth = { oid: 'oid-1' }; next(); });
     app.use('/api', me(pool));
-    const server = app.listen(0);
-    await new Promise((resolve) => server.once('listening', resolve));
+    const server = await listenForFetch(app);
     const port = server.address().port;
     return {
         get: async (path) => {

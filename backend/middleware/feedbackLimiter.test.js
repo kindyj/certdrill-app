@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const { feedbackLimiter, feedbackKeyGenerator, MAX_PER_WINDOW } = require('./feedbackLimiter');
 const { startApp } = require('./closeEarly.testutil');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Why this file exists: express-rate-limit's v8 validators do not throw — they
 // console.error and the app keeps running — so a misconfigured limiter can boot and
@@ -26,8 +27,7 @@ async function startServer() {
     if (req.body.reject) return res.status(400).json({ error: 'Invalid feedback type.' });
     res.json({ message: 'Feedback submitted. Thank you!' });
   });
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 

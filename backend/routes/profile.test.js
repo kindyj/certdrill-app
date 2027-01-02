@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const makeProfileRouter = require('./profile');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Covers the streak fields added to GET /profile/stats for issue #29.
 //
@@ -40,8 +41,7 @@ async function getStats(pool) {
   // Stand in for the JWT middleware: resolveUser only needs an oid/sub claim.
   app.use((req, _res, next) => { req.auth = { oid: 'test-oid' }; next(); });
   app.use('/api', makeProfileRouter(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/profile/stats`);
     return { status: res.status, body: await res.json() };
@@ -111,8 +111,7 @@ async function getHistory(pool) {
   const app = express();
   app.use((req, _res, next) => { req.auth = { oid: 'test-oid' }; next(); });
   app.use('/api', makeProfileRouter(pool));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/profile/confidence-history`);
     return { status: res.status, body: await res.json() };

@@ -172,7 +172,7 @@ function FaqPage() {
                     <details className="faq-item">
                         <summary className="faq-question">Where can I see my progress?</summary>
                         <div className="faq-answer">
-                            <p>Visit the Profile page (top-right menu) for stats: total questions answered, accuracy rate, average confidence, study days, and active goals.</p>
+                            <p>Visit the Profile page (top-right menu) for an Overview of your stats: questions answered, recall accuracy, topics studied, study days, and day streak.</p>
                         </div>
                     </details>
 

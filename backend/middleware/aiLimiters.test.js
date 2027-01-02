@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 const {
   keyGenerator,
   aiGenerationLimiter,
@@ -31,8 +32,7 @@ async function startServer(routePath, limiter) {
     if (req.body.reject) return res.status(500).json({ error: 'upstream failed' });
     res.json({ ok: true });
   });
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   return { server, url: `http://127.0.0.1:${server.address().port}${routePath}` };
 }
 

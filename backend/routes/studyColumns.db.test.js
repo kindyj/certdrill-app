@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
 const makeQuestionsRouter = require('./questions');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Topic study and Study Everything send the same fields for a question. The subject
 // is the SQL, so these run the real routes against PostgreSQL (see
@@ -38,7 +39,7 @@ async function studyBothWays() {
         const app = express();
         app.use((req, _res, next) => { req.auth = { oid: LEARNER }; next(); });
         app.use('/api', makeQuestionsRouter(pool));
-        const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+        const server = await listenForFetch(app, '127.0.0.1');
         const questionFrom = async (path) => {
             const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`);
             assert.equal(res.status, 200);
