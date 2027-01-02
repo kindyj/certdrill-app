@@ -65,18 +65,23 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   // The confidence button to give focus back to if its rating is not saved.
   const refocusRef = useRef(null);
 
-  // Goes up wherever the question on the card is replaced. A save that finishes after the
-  // learner has moved on, even to the same question loaded again, sees a different count
-  // and leaves the card alone.
+  // Goes up wherever the question on the card is replaced. Every request made for a question
+  // notes the count first. One that finishes after the learner has moved on, even to the same
+  // question loaded again, sees a different count and leaves the card alone.
   const questionLoadRef = useRef(0);
+  // The topic shown now, for a request that finishes after a change of topic.
+  const topicRef = useRef(selectedTopic);
   // The list confidenceById was started from.
   const questionsRef = useRef(questions);
 
+  // Undefined while there is no card: a score can arrive just after a change of topic has
+  // emptied it, and then selects nothing.
+  const cardAnswer = currentQuestion?.correct_answer;
   useEffect(() => {
-    if (similarity !== null && similarity >= 0.9) {
-      setSelectedAnswer(currentQuestion.correct_answer);
+    if (cardAnswer !== undefined && similarity !== null && similarity >= 0.9) {
+      setSelectedAnswer(cardAnswer);
     }
-  }, [similarity, currentQuestion?.correct_answer]);
+  }, [similarity, cardAnswer]);
 
   const parseQuestion = (question) => {
     if (!question) return null;
@@ -88,7 +93,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     };
   };
 
-  // Changes the question on the card, if it is still the one the change is for.
+  // Puts what the server stored about a question on the card, whenever that question is the
+  // one on it, so a question loaded again during the request does not show the old value.
   const updateCard = (id, change) => {
     setRandomQuestion(prev => (prev?.id === id ? { ...prev, ...change } : prev));
   };
@@ -119,6 +125,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setSimilarity(null);
     setValidityResult(null);
     setCheckingValidity(false);
+    setFetchingYoutube(false);
     setShowValidityNote(false);
     setFlagOpen(false);
     setFlagText('');
@@ -136,6 +143,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   // reload of the same topic's list does not.
   useEffect(() => {
     questionLoadRef.current += 1;
+    topicRef.current = selectedTopic;
     setRandomQuestion(null);
     setSimilarity(null);
     setNextNotLoaded(false);
@@ -235,28 +243,39 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       }
       return;
     }
+    // The question was to replace one in the topic that was left. As with a batch, a
+    // generation that has not started by then does not start.
+    if (topicRef.current !== selectedTopic) {
+      alert(`Question ${id} was deleted. No new question was generated, because you moved to another topic.`);
+      return;
+    }
     onGenerateQuestion();
   };
 
   const fetchYoutubeLinks = async () => {
+    const load = questionLoadRef.current;
+    const { id } = currentQuestion;
     setFetchingYoutube(true);
     try {
       const result = await settleWrite(
         authFetch(
-          `${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}/fetch-youtube`,
+          `${process.env.REACT_APP_API_URL}/api/questions/${id}/fetch-youtube`,
           { method: 'POST' }
         ),
         'YouTube links were not fetched.'
       );
+      const data = result.data;
+      if (result.ok) {
+        updateCard(id, {
+          youtube_link: data.youtube_link,
+          short_youtube_video: data.short_youtube_video,
+        });
+      }
+      if (questionLoadRef.current !== load) return;
       if (!result.ok) {
         alert(result.message);
         return;
       }
-      const data = result.data;
-      updateCard(currentQuestion.id, {
-        youtube_link: data.youtube_link,
-        short_youtube_video: data.short_youtube_video,
-      });
       // Alert when the main video link is still missing after the fetch.
       if (!data.youtube_link) {
         alert('No YouTube video found for this question.');
@@ -265,18 +284,20 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       console.error('Error fetching YouTube links:', err);
       alert('Failed to fetch YouTube links.');
     } finally {
-      setFetchingYoutube(false);
+      if (questionLoadRef.current === load) setFetchingYoutube(false);
     }
   };
 
   const handleUpdateAnswer = async () => {
     const suggested = validityResult?.Correct_answer;
     if (!suggested) return;
+    const load = questionLoadRef.current;
+    const { id } = currentQuestion;
     setAdminError(null);
     try {
       const result = await settleWrite(
         authFetch(
-          `${process.env.REACT_APP_API_URL}/api/admin/questions/${currentQuestion.id}/answer`,
+          `${process.env.REACT_APP_API_URL}/api/admin/questions/${id}/answer`,
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
@@ -285,11 +306,12 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         ),
         'The answer was not updated.'
       );
+      if (result.ok) updateCard(id, { correct_answer: result.data.correct_answer });
+      if (questionLoadRef.current !== load) return;
       if (!result.ok) {
         setAdminError(result.message);
         return;
       }
-      updateCard(currentQuestion.id, { correct_answer: result.data.correct_answer });
       setValidityResult(prev => ({ ...prev, _answerUpdated: true }));
     } catch (err) {
       console.error('Update answer failed:', err);
@@ -297,6 +319,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   };
 
   const handleCheckValidity = async () => {
+    const load = questionLoadRef.current;
+    const { id } = currentQuestion;
     setCheckingValidity(true);
     setValidityResult(null);
     setAdminError(null);
@@ -305,30 +329,30 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     try {
       const result = await settleWrite(
         authFetch(
-          `${process.env.REACT_APP_API_URL}/api/admin/check-validity/${currentQuestion.id}`,
+          `${process.env.REACT_APP_API_URL}/api/admin/check-validity/${id}`,
           { method: 'POST', signal: controller.signal }
         ),
         'The validity check did not finish.'
       );
+      const data = result.data;
+      if (result.ok && !data.deleted) updateCard(id, { last_validated: new Date().toISOString() });
+      if (questionLoadRef.current !== load) return;
       if (!result.ok) {
         setAdminError(result.message);
         return;
       }
-      const data = result.data;
       setValidityResult(data);
-      if (!data.deleted) {
-        updateCard(currentQuestion.id, { last_validated: new Date().toISOString() });
-      }
     } catch (err) {
       console.error('Validity check failed:', err);
     } finally {
       clearTimeout(timeout);
-      setCheckingValidity(false);
+      if (questionLoadRef.current === load) setCheckingValidity(false);
     }
   };
 
   const handleFlag = async () => {
     if (!flagText.trim()) return;
+    const load = questionLoadRef.current;
     setFlagSubmitting(true);
     setFlagError(null);
     const result = await settleWrite(
@@ -342,6 +366,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       ),
       'Your report was not sent.'
     );
+    if (questionLoadRef.current !== load) return;
     setFlagSubmitting(false);
     if (!result.ok) {
       setFlagError(result.message);
@@ -458,6 +483,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setSentTypedAnswer(false);
     setSimilarity(null);
     setValidityResult(null);
+    setCheckingValidity(false);
+    setFetchingYoutube(false);
     setFlagOpen(false);
     setFlagText('');
     setFlagSubmitting(false);

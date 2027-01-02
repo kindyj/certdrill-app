@@ -15,6 +15,7 @@ const { startApp } = require('./closeEarly.testutil');
 // Holds the ai_usage rows and answers COUNT from them. Understands only the statements
 // checkQuota and resolveUser send, and throws on anything else rather than guessing.
 //   admins       OIDs the user_roles query reports as admins
+//   failRoles    the user_roles query rejects
 //   failSettle   the DELETE and UPDATE that checkQuota sends on finish reject
 //   latencyMs    how long each statement takes, so that requests sent together interleave
 //   failOn       a statement on a connect() client that matches this regex rejects
@@ -24,7 +25,7 @@ const { startApp } = require('./closeEarly.testutil');
 // seen by others only after COMMIT, pg_advisory_xact_lock waits for the transaction that
 // holds the same keys to end, and release(err) ends the client's transaction. `clients`
 // lists every client handed out, with how it was released.
-function fakePool({ admins = [], failSettle = false, latencyMs = 0, failOn = null, lockBusy = false } = {}) {
+function fakePool({ admins = [], failSettle = false, latencyMs = 0, failOn = null, lockBusy = false, failRoles = false } = {}) {
   const usage = [];
   const userIds = new Map();
   const events = new EventEmitter();
@@ -33,9 +34,11 @@ function fakePool({ admins = [], failSettle = false, latencyMs = 0, failOn = nul
   let counts = 0;
   let settleAttempts = 0;
   const clients = [];
+  const roleLookups = [];
   const pool = {
     usage,
     clients,
+    roleLookups, // the parameters of each user_roles query
     rows: (endpoint) => usage.filter((u) => u.endpoint === endpoint).length,
     counts: () => counts,
     settleAttempts: () => settleAttempts,
@@ -48,7 +51,11 @@ function fakePool({ admins = [], failSettle = false, latencyMs = 0, failOn = nul
     query: async (text, params) => {
       if (latencyMs) await sleep(latencyMs);
       const sql = text.replace(/\s+/g, ' ').trim();
-      if (/FROM user_roles/i.test(sql)) return { rows: admins.includes(params[0]) ? [{ '?column?': 1 }] : [] };
+      if (/FROM user_roles/i.test(sql)) {
+        roleLookups.push(params);
+        if (failRoles) throw new Error('database unavailable');
+        return { rows: admins.includes(params[0]) ? [{ '?column?': 1 }] : [] };
+      }
       if (/^INSERT INTO users/i.test(sql)) {
         if (!userIds.has(params[0])) userIds.set(params[0], userIds.size + 1);
         return { rows: [{ id: userIds.get(params[0]) }] };
@@ -315,6 +322,31 @@ test('checkQuota records a usage row for every admin request and does not apply 
     assert.equal(pool.rows('lab_guide'), LIMIT + 1, 'one usage row per request');
     assert.equal(pool.counts(), 0, 'the daily count is not queried for an admin');
   } finally { await app.close(); }
+});
+
+test("checkQuota asks whether the caller's oid holds the admin role", async () => {
+  const pool = fakePool();
+  const app = await quotaApp(pool);
+  try {
+    assert.equal((await app.send({ user: 'role-oid' })).status, 200);
+    assert.deepEqual(pool.roleLookups, [['role-oid', 'admin']]);
+  } finally { await app.close(); }
+});
+
+test('checkQuota answers 500, runs no route and records nothing when the role lookup fails', async () => {
+  const pool = fakePool({ failRoles: true });
+  const app = await quotaApp(pool);
+  const realConsoleError = console.error;
+  console.error = () => {};
+  try {
+    assert.equal((await app.send({ user: 'no-role-answer' })).status, 500);
+    assert.equal(app.stats.handlerRuns, 0);
+    assert.equal(pool.rows('lab_guide'), 0);
+    assert.equal(pool.clients.length, 0, 'no client is taken from the pool');
+  } finally {
+    console.error = realConsoleError;
+    await app.close();
+  }
 });
 
 test('checkQuota applies the daily limit to a caller listed in ADMIN_OIDS without the admin role', async () => {

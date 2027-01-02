@@ -46,9 +46,10 @@ function Study() {
   // Replaced on each change of topic. A question list that arrives for an earlier selection is
   // dropped.
   const selectionRef = useRef({ topic: selectedTopic });
-  const [loading, setLoading] = useState(false);
-  const [batchGenerating, setBatchGenerating] = useState(false);
-  const [batchProgress, setBatchProgress] = useState(0);
+  // The topics a question is being generated for, and for a batch how many of its calls have
+  // finished, by topic id. A change of topic leaves each one with the topic it is for.
+  const [generating, setGenerating] = useState({});
+  const [batches, setBatches] = useState({});
   const [newDomainName, setNewDomainName] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const [newTopicName, setNewTopicName] = useState('');
@@ -230,9 +231,11 @@ function Study() {
     setSidebarOpen(false);
   };
 
+  // Whether the learner has gone to another topic since the click that is being handled.
+  const left = () => selectionRef.current.topic !== selectedTopic;
+
   const reloadQuestions = async () => {
     // Generate was for a topic the learner has since left: its list is not asked for.
-    const left = () => selectionRef.current.topic !== selectedTopic;
     if (left()) return;
     const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`);
     const limit = await readDailyLimit(res);
@@ -250,14 +253,16 @@ function Study() {
       setLimitReached({ limit: paywall.limit });
       return;
     }
-    setLoading(true);
+    setGenerating(prev => ({ ...prev, [selectedTopic]: true }));
+    // What came of a question for a topic that was left is not announced.
+    const tell = (message) => { if (!left()) alert(message); };
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 90000);
     try {
       const res = await authFetch(`${process.env.REACT_APP_API_URL}/api/questions/chatgpt/generate/${selectedTopic}`, { signal: controller.signal });
       if (res.status === 429) {
         const data = await res.json();
-        alert(data.error || "You've reached your daily question generation limit. Try again tomorrow.");
+        tell(data.error || "You've reached your daily question generation limit. Try again tomorrow.");
         return;
       }
       // 503 = the site-wide pause switch (backend QUESTION_GENERATION_PAUSED), not
@@ -265,7 +270,7 @@ function Study() {
       // generic catch below and tells them to "try again", which never works.
       if (res.status === 503) {
         const data = await res.json().catch(() => ({}));
-        alert(data.error || 'New question generation is paused right now.');
+        tell(data.error || 'New question generation is paused right now.');
         return;
       }
       if (!res.ok) throw new Error(`Server returned status: ${res.status}`);
@@ -273,25 +278,26 @@ function Study() {
       // when the new question repeated one the topic already has.
       const data = await res.json();
       if (data.error) {
-        alert(`${data.error}. No question was added; please try again.`);
+        tell(`${data.error}. No question was added; please try again.`);
         return;
       }
       await reloadQuestions();
     } catch (err) {
-      if (err.name === 'AbortError') alert('Request timed out after 90 seconds. Please try again.');
-      else { console.error('Error generating question:', err); alert('Failed to generate question. Please try again.'); }
+      if (err.name === 'AbortError') tell('Request timed out after 90 seconds. Please try again.');
+      else { console.error('Error generating question:', err); tell('Failed to generate question. Please try again.'); }
     } finally {
       clearTimeout(timeoutId);
-      setLoading(false);
+      setGenerating(prev => ({ ...prev, [selectedTopic]: false }));
     }
   };
 
   const handleBatchGenerate = async () => {
-    setBatchGenerating(true);
-    setBatchProgress(0);
+    const showProgress = (finished) => setBatches(prev => ({ ...prev, [selectedTopic]: finished }));
+    showProgress(0);
     let successCount = 0;
     let pausedMessage = null;
-    for (let i = 0; i < 5; i++) {
+    // The calls that are left are not made once the learner has gone to another topic.
+    for (let i = 0; i < 5 && !left(); i++) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 150000);
       try {
@@ -314,16 +320,15 @@ function Study() {
       } finally {
         clearTimeout(timeoutId);
       }
-      setBatchProgress(i + 1);
+      showProgress(i + 1);
     }
     try {
       await reloadQuestions();
     } catch (err) {
       console.error('Error refreshing questions after batch generate:', err);
     }
-    setBatchGenerating(false);
-    setBatchProgress(0);
-    alert(pausedMessage || `Generated ${successCount}/5 questions`);
+    showProgress(undefined);
+    if (!left()) alert(pausedMessage || `Generated ${successCount}/5 questions`);
   };
 
   const handleAddNewDomain = async () => {
@@ -824,11 +829,11 @@ function Study() {
               selectedDomain={selectedDomain}
               isRandomMode={isRandomMode}
               onGenerateQuestion={handleGenerateQuestions}
-              generatingQuestion={loading}
+              generatingQuestion={!!generating[selectedTopic]}
               isAdmin={isAdmin}
               onBatchGenerate={handleBatchGenerate}
-              batchGenerating={batchGenerating}
-              batchProgress={batchProgress}
+              batchGenerating={batches[selectedTopic] !== undefined}
+              batchProgress={batches[selectedTopic] ?? 0}
               goalPace={goalPace}
               questionsLoading={questionsLoading}
               loadFailed={loadFailed}

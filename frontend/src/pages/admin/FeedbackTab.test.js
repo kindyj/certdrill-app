@@ -172,3 +172,21 @@ test('feedback the server fails to send shows the load error, not an empty page'
   expect(text(c)).not.toContain('No feedback submitted yet.');
   expect(find(c, 'table')).toBeNull();
 });
+
+test('a video replacement that gets no response keeps the row and says so', async () => {
+  serve({ 'POST /api/admin/blacklist-video': [() => networkError()] });
+  view = await render(<FeedbackTab />);
+  const c = view.container;
+  await click(button(c, 'Replace Video'));
+  expect(alerts(c)).toEqual(['The video was not replaced. Please try again.']);
+  expect(text(c)).toContain('Video scored -10.');
+});
+
+test('a status change that gets no response is put back and says so', async () => {
+  serve({ 'PATCH /api/feedback/11': [() => networkError()] });
+  view = await render(<FeedbackTab />);
+  const c = view.container;
+  await click(button(c, 'Addressed'));
+  expect(alerts(c)).toEqual(['The status was not saved. Please try again.']);
+  expect(find(c, '.fa-status').textContent).toBe('pending');
+});
