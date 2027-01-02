@@ -107,11 +107,12 @@ Public. 503 when no scheduled call has stored a question, or no nightly run has 
 
 ### Pausing question generation: `QUESTION_GENERATION_PAUSED`
 
-One environment variable stops every path that creates a question. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
+One environment variable stops every path that creates a question, and the adding of new topics. It is read at call time, so it is switched with an app setting and no deploy. `GET /health` reports `generation: paused`, `GET /api/me` carries `generationPaused` for the UI, and a `[startup]` log line states it. `functions/generationPause.js` explains the three layers:
 
 - **The choke point in `generateQuestion.js` sits above the function's `try`.** Its `finally` records AI usage, so a guard inside the `try` would log spend for a paused tick.
 - **Each generation cron checks the pause above its `isRunning` latch.** Below it, a paused tick leaves the latch set and later runs never start.
 - **`routes/newQuestion.js` answers 503** so the UI can say so.
+- **`routes/newTopic.js` (`POST /api/topics/chatgpt`) answers 503 before any paid call,** and the Study page hides its Add Topic form while paused.
 - **Parsing fails safe.** `false`/`0`/`no`/`off`/empty resume; any other set value pauses. An absent variable is handled before that list: do not fold the two branches together (`generationPause.test.js` holds the line).
 - **Study's Replace button deletes before it generates,** so it is hidden while paused and its handler refuses as well. Keep both.
 - **`backend/.env` is not deployed.** Setting the variable there affects a local server only; production reads the app setting. Set it locally as well, so a local server registers its crons paused.

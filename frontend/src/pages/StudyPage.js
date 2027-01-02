@@ -18,7 +18,7 @@ import UpgradePrompt from '../components/UpgradePrompt';
 
 function Study() {
   const { authFetch } = useAuthFetch();
-  const { isAdmin, paywall, refresh } = useRoles();
+  const { isAdmin, paywall, refresh, generationPaused } = useRoles();
   const limited = isLimited(paywall);
   // Set once the server answers that no question is left today; the upgrade prompt then
   // takes the place of the question.
@@ -696,7 +696,7 @@ function Study() {
           )}
 
           {/* All users: Add Topic (AI) */}
-          {selectedGroup && (
+          {selectedGroup && !generationPaused && (
             <>
               <hr className="study-sidebar-divider" />
               <div className="study-sidebar-section">
