@@ -8,6 +8,7 @@ const { askClaude } = require('../functions/claude');
 const { fillTemplate } = require('../functions/fillTemplate');
 const { httpUrl } = require('../functions/httpUrl');
 const { markPaidCallStarted } = require('../middleware/paidCall');
+const { isGenerationPaused, TOPIC_PAUSED_MESSAGE } = require('../functions/generationPause');
 
 // The page stops waiting after 30 seconds, and two embeddings come after the answer.
 const DEADLINE_MS = 25 * 1000;
@@ -55,6 +56,11 @@ function newTopic(app, pool) {
     const promptText = fs.readFileSync(path.join(__dirname, '..', 'prompts', 'NewTopicPrompt.txt'), 'utf8');
 
     app.post('/api/topics/chatgpt', async (req, res) => {
+        // Answered before any paid call, so it costs the user no quota.
+        if (isGenerationPaused()) {
+            return res.status(503).json({ error: TOPIC_PAUSED_MESSAGE, code: 'generation_paused' });
+        }
+
         const { topicName, groupId: rawGroupId, groupName, domainName } = req.body;
 
         if (!topicName || typeof topicName !== 'string' || topicName.trim().length === 0) {
