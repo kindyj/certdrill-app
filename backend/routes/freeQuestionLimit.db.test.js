@@ -4,6 +4,7 @@ const express = require('express');
 const { Pool } = require('pg');
 const { installFakeClaude } = require('../functions/claudeSdk.testutil');
 const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // The free daily question limit through the real study routes, GET /api/me and the real
 // SQL. These run against PostgreSQL (see ../functions/testDatabase.testutil.js) and are
@@ -97,7 +98,7 @@ async function withServer(pool, fn) {
     newQuestion(app, pool);
     newLabGuide(app, pool);
     app.use(errorHandler);
-    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const server = await listenForFetch(app, '127.0.0.1');
     const get = async (path, oid = FREE) => {
         const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { headers: { 'x-oid': oid } });
         const body = await res.json();

@@ -12,9 +12,10 @@ const express = require('express');
 // No result here depends on how fast this machine is. A request the stand-in
 // will answer is sent with no time limit, and one it will not answer has the
 // client's 15-second limit shortened (the value shipped is checked first, in its
-// own test). A request that carries no limit of its own is refused instead of
-// being given one. A request sent with axios itself rather than the client fails
-// at once here, so nothing in this file reaches the network.
+// own test). A request that does not carry exactly that limit is refused. A
+// request sent with axios itself rather than the client fails at once here, so
+// nothing in this file reaches the network. TEST_LIMIT only stops a call that
+// never settles from hanging the run.
 
 // Set before the helpers load, so their dotenv call cannot replace it.
 process.env.YOUTUBE_API_KEY = 'test-key';
@@ -23,9 +24,11 @@ const youtubeClient = require('./youtubeClient');
 const fetchTopYouTubeVideo = require('./callYoutube');
 const fetchTopYouTubeVideoShort = require('./callYoutubeShort');
 const makeAdminVideosRouter = require('../routes/adminVideos');
+const { listenForFetch } = require('./listenForFetch.testutil');
 
 const SHIPPED_TIMEOUT_MS = youtubeClient.defaults.timeout;
 const TEST_TIMEOUT_MS = 200;
+const TEST_LIMIT = { timeout: 30_000 };
 const YOUTUBE_ORIGIN = 'https://www.googleapis.com';
 const SEARCH = '/youtube/v3/search';
 const VIDEOS = '/youtube/v3/videos';
@@ -57,13 +60,10 @@ before(async () => {
     }
     const { pathname } = new URL(config.url);
     stub.sent.push(pathname);
-    if (!stub.stalled.has(pathname)) {
-      config.timeout = 0;
-    } else if (config.timeout > 0) {
-      config.timeout = TEST_TIMEOUT_MS;
-    } else {
-      throw new Error('request has no time limit');
+    if (config.timeout !== SHIPPED_TIMEOUT_MS) {
+      throw new Error(`request does not carry the client's time limit: ${config.timeout}`);
     }
+    config.timeout = stub.stalled.has(pathname) ? TEST_TIMEOUT_MS : 0;
     config.url = stubOrigin + config.url.slice(YOUTUBE_ORIGIN.length);
     return config;
   });
@@ -85,7 +85,7 @@ after(() => {
 const loggedText = (consoleError) =>
   consoleError.mock.calls.map((call) => call.arguments.map(String).join(' ')).join('\n');
 
-test('the YouTube client gives up on a request after 15 seconds', () => {
+test('the YouTube client gives up on a request after 15 seconds', TEST_LIMIT, () => {
   assert.equal(SHIPPED_TIMEOUT_MS, 15000);
 });
 
@@ -93,13 +93,13 @@ for (const [name, helper] of [
   ['fetchTopYouTubeVideo', fetchTopYouTubeVideo],
   ['fetchTopYouTubeVideoShort', fetchTopYouTubeVideoShort],
 ]) {
-  test(`${name} returns the video the API answers with`, async () => {
+  test(`${name} returns the video the API answers with`, TEST_LIMIT, async () => {
     const video = await helper('subnetting');
     assert.deepEqual(video, { title: 'A video', link: 'https://www.youtube.com/watch?v=vid1' });
     assert.deepEqual(stub.sent, [SEARCH, VIDEOS]);
   });
 
-  test(`${name} returns null when the search request gets no answer`, async (t) => {
+  test(`${name} returns null when the search request gets no answer`, TEST_LIMIT, async (t) => {
     stub.stalled.add(SEARCH);
     const consoleError = t.mock.method(console, 'error', () => {});
     const video = await helper('subnetting');
@@ -108,7 +108,7 @@ for (const [name, helper] of [
     assert.match(loggedText(consoleError), new RegExp(`timeout of ${TEST_TIMEOUT_MS}ms exceeded`));
   });
 
-  test(`${name} returns null when the status request gets no answer`, async (t) => {
+  test(`${name} returns null when the status request gets no answer`, TEST_LIMIT, async (t) => {
     stub.stalled.add(VIDEOS);
     const consoleError = t.mock.method(console, 'error', () => {});
     const video = await helper('subnetting');
@@ -141,8 +141,7 @@ async function postFixNonEmbeddable() {
   const app = express();
   app.use((req, _res, next) => { req.auth = { oid: 'admin-oid' }; next(); });
   app.use('/api', makeAdminVideosRouter(fixNonEmbeddablePool()));
-  const server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
+  const server = await listenForFetch(app);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/fix-non-embeddable`, {
       method: 'POST',
@@ -154,14 +153,14 @@ async function postFixNonEmbeddable() {
   }
 }
 
-test('POST /admin/fix-non-embeddable reports the scan when the API answers', async () => {
+test('POST /admin/fix-non-embeddable reports the scan when the API answers', TEST_LIMIT, async () => {
   const { status, body } = await postFixNonEmbeddable();
   assert.equal(status, 200);
   assert.deepEqual(body, { scanned: 1, nonEmbeddableFound: 0, fixed: 0, failed: 0 });
   assert.deepEqual(stub.sent, [VIDEOS]);
 });
 
-test('POST /admin/fix-non-embeddable answers 500 when the status request gets no answer', async (t) => {
+test('POST /admin/fix-non-embeddable answers 500 when the status request gets no answer', TEST_LIMIT, async (t) => {
   stub.stalled.add(VIDEOS);
   const consoleError = t.mock.method(console, 'error', () => {});
   const { status } = await postFixNonEmbeddable();
