@@ -12,6 +12,11 @@ afterEach(() => {
   view.unmount();
 });
 
+test('the FAQ says a study goal is set on the Study page', async () => {
+  view = await render(<FaqPage />);
+  expect(text(view.container)).toContain('On the Study page, choose a topic and set a target date in the sidebar.');
+});
+
 test('the FAQ lists the Profile Overview stats by the names of their tiles', async () => {
   view = await render(<FaqPage />);
   expect(text(view.container)).toContain(

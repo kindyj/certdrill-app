@@ -159,3 +159,31 @@ test.each([
   expect(options(selectHolding(c, '10'))).toEqual(topics);
   expect(text(c)).toContain('Add Topic');
 });
+
+const WRONG_PLACE = 'Topic may be in the wrong place';
+
+test.each([
+  ['a success', () => reply(200, { newTopic: { id: 7, name: 'CySA+' } }), ['Security+', 'CySA+'], []],
+  ['a refusal', () => reply(503, { error: 'New topics are paused.' }), ['Security+'], ['Error: New topics are paused.']],
+])('Add here anyway, answered with %s, closes the dialog', async (_, answer, topics, messages) => {
+  serve({
+    'POST /api/topics/chatgpt': [
+      () => reply(409, {
+        warning: 'wrong_group', suggestedDomainId: 5, suggestedDomainName: 'Cloud', suggestedGroupId: 6, suggestedGroupName: 'Azure',
+      }),
+      answer,
+    ],
+    'GET /api/topics/2': [
+      () => reply(200, [{ id: 3, name: 'Security+' }]),
+      () => reply(200, [{ id: 3, name: 'Security+' }, { id: 7, name: 'CySA+' }]),
+    ],
+  });
+  const c = await show();
+  await add(c, 'Topic name…', 'CySA+');
+  expect(text(c)).toContain(WRONG_PLACE);
+  await click(button(c, 'Add here anyway'));
+
+  expect(text(c)).not.toContain(WRONG_PLACE);
+  expect(alerted()).toEqual(messages);
+  expect(options(selectHolding(c, '3'))).toEqual(topics);
+});

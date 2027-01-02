@@ -52,6 +52,7 @@ describe('fetchPaywallOnForVisitor', () => {
     ['off', () => reply(200, { paywall: 'off' }), false],
     ['not reported', () => reply(200, { status: 'ok' }), false],
     ['unreadable', () => reply(502), false],
+    ['in an error answer', () => reply(500, { paywall: 'on' }), false],
     ['unreachable', () => networkError(), false],
   ])('a paywall that is %s', async (_, answer, expected) => {
     global.fetch = jest.fn(answer);
