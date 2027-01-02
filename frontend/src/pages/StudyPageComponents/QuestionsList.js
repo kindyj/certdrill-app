@@ -218,15 +218,21 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     const timeoutId = setTimeout(() => controller.abort(), WRITE_TIMEOUT_MS);
     const result = await settleWrite(
       authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${id}`, { method: 'DELETE', signal: controller.signal }),
-      'The question was not deleted, so no new question was generated.'
+      `Question ${id} was not deleted, so no new question was generated.`
     );
     clearTimeout(timeoutId);
     setReplacingId(prev => (prev === id ? null : prev));
     if (!result.ok) {
-      // A question that is already gone cannot be deleted by trying again.
-      alert(result.status === 404
-        ? 'This question had already been deleted, so no new question was generated. Reload the page to see the current questions.'
-        : result.message);
+      // Each message names the question, because the card may hold another one by now. With
+      // no reply the delete may still have happened, and a question that is already gone
+      // cannot be deleted by trying again.
+      if (result.status === null) {
+        alert(`No reply arrived, so question ${id} may or may not have been deleted. No new question was generated. Reload the page to check.`);
+      } else if (result.status === 404) {
+        alert(`Question ${id} had already been deleted, so no new question was generated. Reload the page to see the current questions.`);
+      } else {
+        alert(result.message);
+      }
       return;
     }
     onGenerateQuestion();
