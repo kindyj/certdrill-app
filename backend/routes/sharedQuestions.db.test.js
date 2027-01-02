@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { databaseTestsSkipped, withRolledBackTransaction } = require('../functions/testDatabase.testutil');
+const { listenForFetch } = require('../functions/listenForFetch.testutil');
 
 // Which questions each topic serves once some are shared through a subtopic, as
 // seen through the real routes and the real SQL. These run against PostgreSQL
@@ -97,7 +98,7 @@ async function withApp(fn) {
             app.use('/api', makeAdminTopicsRouter(pool));
             app.use('/api/admin/topics', makeMergeRouter(pool, (_req, _res, next) => next()));
             newLabGuide(app, pool);
-            const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+            const server = await listenForFetch(app, '127.0.0.1');
             const base = `http://127.0.0.1:${server.address().port}`;
             const call = async (method, path, oid, body) => {
                 const res = await fetch(base + path, {
