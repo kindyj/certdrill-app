@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { useNavigate } from 'react-router';
 import { useAuthFetch } from '../hooks/useAuthFetch';
@@ -213,6 +213,9 @@ export default function ProfilePage() {
   );
   const [notifEnabled, setNotifEnabled] = useState(false);
   const [notifHour, setNotifHour] = useState(8);
+  // Changes of the reminder time, numbered in the order they were made: the latest one,
+  // whether it has been answered, and the hour the last one to save left on the server.
+  const hourChangesRef = useRef({ latest: 0, answered: true, savedBy: 0, savedHour: 8 });
   const [notifBusy, setNotifBusy] = useState(false);
   const [notifError, setNotifError] = useState(null);
   const [notifHelpOpen, setNotifHelpOpen] = useState(false);
@@ -292,10 +295,13 @@ export default function ProfilePage() {
   };
 
   const handleHourChange = async (newHour) => {
-    const previousHour = notifHour;
     setNotifHour(newHour);
     setNotifError(null);
     if (!notifEnabled) return;
+    const changes = hourChangesRef.current;
+    changes.latest += 1;
+    changes.answered = false;
+    const change = changes.latest;
     try {
       const reg = await getRegistration();
       const sub = await reg.pushManager.getSubscription();
@@ -312,11 +318,17 @@ export default function ProfilePage() {
         }),
         'The reminder time was not saved.'
       );
-      if (!result.ok) {
-        // Put the previous hour back, so the select does not show a time that was not saved.
-        setNotifHour(previousHour);
-        setNotifError(result.message);
+      if (result.ok && change > changes.savedBy) {
+        changes.savedBy = change;
+        changes.savedHour = newHour;
       }
+      if (change === changes.latest) {
+        changes.answered = true;
+        if (!result.ok) setNotifError(result.message);
+      }
+      // The select shows the latest choice until that one is answered, and from then on the
+      // hour the server holds.
+      if (changes.answered) setNotifHour(changes.savedHour);
     } catch (err) {
       console.error('Failed to update notification time:', err);
     }

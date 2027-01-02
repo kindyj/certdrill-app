@@ -164,3 +164,12 @@ test('users the server fails to send show the load error', async () => {
   expect(text(view.container)).toBe('Failed to load users.');
   expect(find(view.container, '.costs-error')).not.toBeNull();
 });
+
+test('a role change that gets no response is not shown as made and says so', async () => {
+  serve({ 'POST /api/admin/users/4/roles/beta_tester': [() => networkError()] });
+  view = await render(<UsersTab />);
+  const c = view.container;
+  await click(button(c, 'beta tester'));
+  expect(alerts(c)).toEqual(['The role change was not saved. Please try again.']);
+  expect(roleIsOn(button(c, 'beta tester'))).toBe(false);
+});

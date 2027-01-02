@@ -221,3 +221,11 @@ test('a reset that finishes while a new date is still saving clears the start da
   expect(text(c)).toContain('Goal: 2027-04-01');
   expect(find(c, '.study-pace-heading')).toBeNull();
 });
+
+test('a goal reset that gets no response keeps the goal and says so', async () => {
+  serve({ 'DELETE /api/goal/3': [() => networkError()] });
+  const c = await show();
+  await click(button(c, 'Reset'));
+  expect(alerts(c)).toEqual(['The goal was not reset. Please try again.']);
+  expect(text(c)).toContain('Goal: 2027-03-01');
+});

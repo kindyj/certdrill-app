@@ -1,7 +1,7 @@
 import React from 'react';
 import Study from './StudyPage';
 import {
-  render, settle, click, changeValue, submit, button, find, selectHolding, text, reply, deferred, networkError,
+  render, settle, click, changeValue, submit, button, find, selectHolding, text, reply, deferred, networkError, timeoutError,
 } from '../testing/dom.testutil';
 
 // What Study shows when a question list arrives for a topic the learner has left, is empty,
@@ -53,8 +53,8 @@ function serve(routes) {
   });
 }
 
-async function show({ paywall, domain = '1' } = {}) {
-  mockMe = { isAdmin: false, generationPaused: false, paywall, refresh: jest.fn() };
+async function show({ paywall, domain = '1', isAdmin = false } = {}) {
+  mockMe = { isAdmin, generationPaused: false, paywall, refresh: jest.fn() };
   localStorage.setItem('studySelectedDomain', domain);
   if (domain !== 'all') {
     localStorage.setItem('studySelectedGroup', '2');
@@ -324,4 +324,95 @@ test('YouTube links that arrive after an empty topic was chosen leave it empty',
   await arrive(links, 200, { youtube_link: 'a', short_youtube_video: 'b' });
   expect(text(c)).toContain(EMPTY);
   expect(button(c, GENERATE)).toBeTruthy();
+});
+
+describe('a question being generated for a topic the learner has left', () => {
+  const GENERATING = 'Generating question… (~90s)';
+  const BATCH = '+ Generate x5 (~450s)';
+  const made = () => reply(200, { success: true });
+
+  test.each([
+    ['is refused with a 429', () => reply(429, { error: 'Too many.' })],
+    ['is refused with a 503', () => reply(503, { error: 'Paused.' })],
+    ['fails with a 500', serverError],
+    ['makes nothing', () => reply(200, { error: 'Too similar' })],
+    ['gets no response', networkError],
+    ['times out', timeoutError],
+  ])('one that %s says nothing on the new topic', async (_, answer) => {
+    const call = deferred();
+    serve({
+      'GET /api/questions/3/with-goal': [withGoal([])],
+      'GET /api/questions/4/with-goal': [withGoal([])],
+      'GET /api/questions/chatgpt/generate/3': [() => call.promise],
+    });
+    const c = await show();
+    await click(button(c, GENERATE));
+    await pickTopic(c, '4');
+    call.resolve(answer());
+    await settle();
+    expect(window.alert).not.toHaveBeenCalled();
+  });
+
+  test('its progress stays with its own topic, and each topic has its own', async () => {
+    const old = deferred();
+    const next = deferred();
+    serve({
+      'GET /api/questions/3/with-goal': [withGoal([]), withGoal([])],
+      'GET /api/questions/4/with-goal': [withGoal([]), withGoal([])],
+      'GET /api/questions/chatgpt/generate/3': [() => old.promise],
+      'GET /api/questions/chatgpt/generate/4': [() => next.promise],
+      'GET /api/questions/4': [() => reply(200, [question(2)])],
+    });
+    const c = await show();
+    await click(button(c, GENERATE));
+    expect(text(c)).toContain(GENERATING);
+    await pickTopic(c, '4');
+    expect(text(c)).not.toContain(GENERATING);
+    await pickTopic(c, '3');
+    expect(text(c)).toContain(GENERATING);
+
+    await pickTopic(c, '4');
+    await click(button(c, GENERATE));
+    await arrive(old, 200, { success: true });
+    expect(text(c)).toContain(GENERATING);
+    await arrive(next, 200, { success: true });
+    expect(text(c)).not.toContain(GENERATING);
+    expect(text(c)).toContain('Question number 2?');
+  });
+
+  test('a batch makes no more calls, and shows neither progress nor a count on the new topic', async () => {
+    const second = deferred();
+    serve({
+      'GET /api/questions/3/with-goal': [withGoal([]), withGoal([])],
+      'GET /api/questions/4/with-goal': [withGoal([])],
+      'GET /api/questions/chatgpt/generate/3': [made, () => second.promise, made, made, made],
+    });
+    const c = await show({ isAdmin: true });
+    await click(button(c, BATCH));
+    expect(text(c)).toContain('Generating questions… (1/5)');
+    await pickTopic(c, '4');
+    expect(text(c)).not.toContain('Generating questions…');
+    expect(button(c, GENERATE).disabled).toBe(false);
+
+    await arrive(second, 200, { success: true });
+    expect(calls.filter((key) => key === 'GET /api/questions/chatgpt/generate/3')).toHaveLength(2);
+    expect(window.alert).not.toHaveBeenCalled();
+    await pickTopic(c, '3');
+    expect(text(c)).not.toContain('Generating questions…');
+    expect(button(c, BATCH)).not.toBeNull();
+  });
+
+  test('a batch on the topic shown makes all five calls and says how many it made', async () => {
+    serve({
+      'GET /api/questions/3/with-goal': [withGoal([])],
+      'GET /api/questions/chatgpt/generate/3': [made, made, made, made, made],
+      'GET /api/questions/3': [() => reply(200, [question(1)])],
+    });
+    const c = await show({ isAdmin: true });
+    await click(button(c, BATCH));
+    await settle();
+    expect(window.alert).toHaveBeenCalledWith('Generated 5/5 questions');
+    expect(text(c)).toContain('Question number 1?');
+    expect(text(c)).not.toContain('Generating questions…');
+  });
 });

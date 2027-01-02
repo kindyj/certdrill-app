@@ -1325,6 +1325,33 @@ describe('replacing a question', () => {
     expect(window.alert).not.toHaveBeenCalled();
   });
 
+  test('a delete confirmed after the topic changed generates nothing, and says so', async () => {
+    const pending = deferred();
+    const { c, onGenerateQuestion } = await revealForReplace(() => pending.promise);
+    await click(replaceButton(c));
+    await view.rerender(<QuestionsList {...props({ isAdmin: true, selectedTopic: '4', questions: [OTHER_QUESTION], onGenerateQuestion })} />);
+
+    pending.resolve(await reply(200, { success: true }));
+    await settle();
+    expect(onGenerateQuestion).not.toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledTimes(1);
+    expect(window.alert).toHaveBeenCalledWith(
+      'Question 7 was deleted. No new question was generated, because you moved to another topic.'
+    );
+  });
+
+  test('a delete confirmed after Next Question, in the same topic, still asks for a new question', async () => {
+    const pending = deferred();
+    const { c, onGenerateQuestion } = await revealForReplace(() => pending.promise);
+    await click(replaceButton(c));
+    await click(button(c, 'Next Question →'));
+
+    pending.resolve(await reply(200, { success: true }));
+    await settle();
+    expect(onGenerateQuestion).toHaveBeenCalledTimes(1);
+    expect(window.alert).not.toHaveBeenCalled();
+  });
+
   test('cancelling the confirmation deletes nothing and generates nothing', async () => {
     const { c, onGenerateQuestion } = await revealForReplace(() => reply(200, { success: true }));
     window.confirm = jest.fn(() => false);
@@ -1555,5 +1582,173 @@ describe('the next question does not load', () => {
     await click(button(c, 'Next Question →'));
     expect(text(c)).toContain('Which port does DNS use by default?');
     expect(count('GET /api/questions/3')).toBe(3);
+  });
+});
+
+describe('a result that arrives after the card has changed', () => {
+  const OLD = { ...QUESTION, youtube_link: null };
+  const NEW = { ...OTHER_QUESTION, youtube_link: null };
+  const CHECKED = { Answer_validity: 95, Explanation: 'Mostly right.', Correct_answer: 'TCP 443', deleted: false };
+
+  async function sendFlag(c) {
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), 'Typo in the question.');
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+  }
+  // Each request: where it goes for a question, how it is started, and a success.
+  const FLAG = [(id) => `POST /api/questions/${id}/flag`, sendFlag, { ok: true }];
+  const VALIDITY = [(id) => `POST /api/admin/check-validity/${id}`, (c) => click(button(c, '⟳ Check Validity')), CHECKED];
+  const APPLY = [(id) => `PATCH /api/admin/questions/${id}/answer`, async (c) => {
+    await click(button(c, '⟳ Check Validity'));
+    await click(button(c, 'Apply Answer'));
+  }, { ok: true, correct_answer: 'TCP 443' }];
+  const YOUTUBE = [(id) => `POST /api/questions/${id}/fetch-youtube`, (c) => click(button(c, 'Fetch YouTube')),
+    { youtube_link: null, short_youtube_video: null }];
+  const REQUESTS = [['flag', ...FLAG], ['validity check', ...VALIDITY], ['Apply Answer', ...APPLY], ['YouTube fetch', ...YOUTUBE]];
+
+  const ENDINGS = [
+    ['succeeds', (pending, body) => pending.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })],
+    ['is answered 500', (pending) => pending.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) })],
+    ['gets no response', (pending) => pending.reject(new TypeError('Failed to fetch'))],
+  ];
+  const WAYS_ON = [
+    ['Next Question', (c) => click(button(c, 'Next Question →'))],
+    ['a change of topic', async () => {
+      await view.rerender(<QuestionsList {...props({ isAdmin: true, selectedTopic: '4', questions: [] })} />);
+      await view.rerender(<QuestionsList {...props({ isAdmin: true, selectedTopic: '4', questions: [NEW] })} />);
+    }],
+  ];
+
+  async function answerCard(c, option) {
+    await chooseAnswer(c, option);
+    await click(button(c, 'Submit Answer'));
+  }
+
+  // Starts the request on question 7, moves on to question 8 and answers it, so that every
+  // control of the new card shows.
+  async function startAndMoveOn([, keyFor, start], moveOn, more = {}) {
+    const pending = deferred();
+    serve({
+      'POST /api/admin/check-validity/7': () => reply(200, CHECKED),
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }),
+      'POST /api/questions/8': () => reply(201, { userAnswerId: 2 }),
+      'GET /api/questions/3': () => reply(200, [NEW]),
+      'GET /api/questions/4': () => reply(200, [NEW]),
+      [keyFor(7)]: () => pending.promise,
+      ...more,
+    });
+    const c = await show({ isAdmin: true, questions: [OLD] });
+    await answerCard(c, '443');
+    await start(c);
+    await moveOn(c);
+    await answerCard(c, '22');
+    expect(text(c)).toContain('Which port does SSH use by default?');
+    return { c, pending };
+  }
+
+  const LATE = REQUESTS.flatMap((request) => WAYS_ON.flatMap(([way, moveOn]) => ENDINGS.map(([ending, end]) =>
+    [request[0], ending, way, request, moveOn, end])));
+
+  test.each(LATE)('a %s that %s after %s leaves the new card as it was', async (_name, _ending, _way, request, moveOn, end) => {
+    const { c, pending } = await startAndMoveOn(request, moveOn);
+    // Nothing of the old request's progress has come along.
+    expect(button(c, 'Fetch YouTube').disabled).toBe(false);
+    expect(button(c, '⟳ Check Validity').disabled).toBe(false);
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), 'About question 8.');
+    expect(button(find(c, '.study-flag-form'), 'Submit').disabled).toBe(false);
+    const before = c.innerHTML;
+
+    end(pending, request[3]);
+    await settle();
+    expect(c.innerHTML).toBe(before);
+    expect(find(c, '.study-flag-textarea').value).toBe('About question 8.');
+    expect(window.alert).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['flag', ['flag', ...FLAG], 'Submitting…'],
+    ['validity check', ['validity check', ...VALIDITY], 'Checking…'],
+    ['YouTube fetch', ['YouTube fetch', ...YOUTUBE], 'Fetching…'],
+  ])('a late %s leaves the same request for the new question in progress', async (_, request, busy) => {
+    const { c, pending } = await startAndMoveOn(request, WAYS_ON[0][1], { [request[1](8)]: () => deferred().promise });
+    await request[2](c);
+    expect(button(c, busy).disabled).toBe(true);
+
+    ENDINGS[0][1](pending, request[3]);
+    await settle();
+    expect(button(c, busy).disabled).toBe(true);
+  });
+
+  // The same question loaded again is a new card, but what the server stored about it is true of it.
+  test.each([
+    ['Apply Answer', ['Apply Answer', ...APPLY], async (c) => {
+      await answerCard(c, '443');
+      expect(find(c, '.study-answer-reveal-text').textContent).toBe('TCP 443');
+    }],
+    ['validity check', ['validity check', ...VALIDITY], async (c) => {
+      expect(text(c)).not.toContain('Last validated: Never');
+    }],
+    ['YouTube fetch', ['YouTube fetch', YOUTUBE[0], YOUTUBE[1], { youtube_link: 'https://www.youtube.com/watch?v=found', short_youtube_video: null }], async (c) => {
+      await answerCard(c, '443');
+      expect(find(c, 'iframe[title="YouTube video"]').src).toContain('/embed/found');
+    }],
+  ])('a late %s is stored on the same question loaded again, with no panel or alert', async (_, [, keyFor, start, body], check) => {
+    const pending = deferred();
+    serve({
+      'POST /api/admin/check-validity/7': () => reply(200, CHECKED),
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }),
+      [keyFor(7)]: () => pending.promise,
+    });
+    const c = await show({ isAdmin: true, questions: [OLD] });
+    await answerCard(c, '443');
+    await start(c);
+    await view.rerender(<QuestionsList {...props({ isAdmin: true, questions: [{ ...OLD }] })} />);
+
+    pending.resolve(await reply(200, body));
+    await settle();
+    expect(find(c, '.study-validity-result')).toBeNull();
+    expect(window.alert).not.toHaveBeenCalled();
+    await check(c);
+  });
+});
+
+describe('a write that gets no response', () => {
+  test('a flag says so and keeps the text', async () => {
+    serve({ 'POST /api/questions/7/flag': () => networkError() });
+    const c = await show();
+    await click(button(c, '⚑ Flag an issue'));
+    await changeValue(find(c, '.study-flag-textarea'), 'Typo in the question.');
+    await click(button(find(c, '.study-flag-form'), 'Submit'));
+    expect(alerts(c)).toEqual(['Your report was not sent. Please try again.']);
+    expect(text(c)).not.toContain('Flagged');
+    expect(find(c, '.study-flag-textarea').value).toBe('Typo in the question.');
+  });
+
+  test('an answer update is not shown as updated', async () => {
+    serve({
+      'POST /api/admin/check-validity/7': () => reply(200, {
+        Answer_validity: 95, Explanation: 'Mostly right.', Correct_answer: 'TCP 443', deleted: false,
+      }),
+      'PATCH /api/admin/questions/7/answer': () => networkError(),
+    });
+    const c = await show({ isAdmin: true });
+    await click(button(c, '⟳ Check Validity'));
+    await click(button(c, 'Apply Answer'));
+    expect(alerts(c)).toEqual(['The answer was not updated. Please try again.']);
+    expect(text(c)).not.toContain('Answer updated ✓');
+  });
+
+  test('a YouTube fetch says so, and does not claim no video exists', async () => {
+    const noVideo = { ...QUESTION, youtube_link: null };
+    serve({
+      'POST /api/questions/7': () => reply(201, { userAnswerId: 1 }),
+      'POST /api/questions/7/fetch-youtube': () => networkError(),
+    });
+    const c = await show({ questions: [noVideo] });
+    await chooseAnswer(c, '443');
+    await click(button(c, 'Submit Answer'));
+    await click(button(c, 'Fetch YouTube'));
+    expect(window.alert.mock.calls).toEqual([['YouTube links were not fetched. Please try again.']]);
   });
 });
