@@ -13,6 +13,9 @@ import UpgradePrompt from '../../components/UpgradePrompt';
 const stripMarkdownLinks = (text) =>
   typeof text === 'string' ? text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1').replace(/\s*\(https?:\/\/\S+\)/g, '').trim() : text;
 
+// How long an answer, a rating or Replace's delete waits for a reply.
+const WRITE_TIMEOUT_MS = 15000;
+
 // The server counts a user's questions by UTC day. `last_answered_at` is as it was when the
 // question was sent, so this stays false for one answered for the first time today.
 const utcDay = (date) => Math.floor(new Date(date).getTime() / 86400000);
@@ -57,6 +60,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
   const [confidenceSaving, setConfidenceSaving] = useState(false);
   const [confidenceError, setConfidenceError] = useState(null);
   const [adminError, setAdminError] = useState(null);
+  // The question whose Replace delete has not been answered yet.
+  const [replacingId, setReplacingId] = useState(null);
+  // The confidence button to give focus back to if its rating is not saved.
+  const refocusRef = useRef(null);
 
   // Goes up wherever the question on the card is replaced. A save that finishes after the
   // learner has moved on, even to the same question loaded again, sees a different count
@@ -135,6 +142,13 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     prefetchRef.current = null;
   }, [selectedDomain, selectedTopic]);
 
+  useEffect(() => {
+    const pressed = refocusRef.current;
+    if (!confidenceError || !pressed) return;
+    // Disabling a button takes focus off it. Leave focus alone if the learner has put it elsewhere.
+    if (document.activeElement === document.body) pressed.focus();
+  }, [confidenceError]);
+
   if (!currentQuestion) {
     if (questionsLoading || loadingNext) {
       return (
@@ -198,12 +212,27 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     if (!window.confirm('Are you sure you want to delete this question?')) return;
     // A new question is asked for only once the server confirms the delete. Otherwise the
     // question stays on the card and nothing is generated.
+    const { id } = currentQuestion;
+    setReplacingId(id);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), WRITE_TIMEOUT_MS);
     const result = await settleWrite(
-      authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${currentQuestion.id}`, { method: 'DELETE' }),
-      'The question was not deleted, so no new question was generated.'
+      authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${id}`, { method: 'DELETE', signal: controller.signal }),
+      `Question ${id} was not deleted, so no new question was generated.`
     );
+    clearTimeout(timeoutId);
+    setReplacingId(prev => (prev === id ? null : prev));
     if (!result.ok) {
-      alert(result.message);
+      // Each message names the question, because the card may hold another one by now. With
+      // no reply the delete may still have happened, and a question that is already gone
+      // cannot be deleted by trying again.
+      if (result.status === null) {
+        alert(`No reply arrived, so question ${id} may or may not have been deleted. No new question was generated. Reload the page to check.`);
+      } else if (result.status === 404) {
+        alert(`Question ${id} had already been deleted, so no new question was generated. Reload the page to see the current questions.`);
+      } else {
+        alert(result.message);
+      }
       return;
     }
     onGenerateQuestion();
@@ -335,7 +364,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setAnswerSaving(true);
     setAnswerError(null);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    const timeoutId = setTimeout(() => controller.abort(), WRITE_TIMEOUT_MS);
     const result = await settleWrite(
       authFetch(`${process.env.REACT_APP_API_URL}/api/questions/${question.id}`, {
         method: 'POST',
@@ -366,21 +395,26 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
 
   // The confidence buttons stay disabled until the reply arrives, so a second click cannot
   // send the rating again or count it twice in the total.
-  const rateConfidence = async (confidenceValue) => {
+  const rateConfidence = async (confidenceValue, pressed) => {
     const load = questionLoadRef.current;
     const list = questionsRef.current;
     const question = currentQuestion;
     const confidence = parseInt(confidenceValue, 10);
+    refocusRef.current = document.activeElement === pressed ? pressed : null;
     setConfidenceSaving(true);
     setConfidenceError(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), WRITE_TIMEOUT_MS);
     const result = await settleWrite(
       authFetch(`${process.env.REACT_APP_API_URL}/api/confidence/${question.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userAnswerId, confidence }),
+        signal: controller.signal,
       }),
       'Your confidence rating was not saved.'
     );
+    clearTimeout(timeoutId);
     // A saved rating counts toward this list's total even if the learner has moved on.
     if (result.ok && questionsRef.current === list) {
       setConfidenceById(prev => ({ ...prev, [question.id]: confidence }));
@@ -490,7 +524,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     (isAnswerVisible || answeredThisUtcDay(currentQuestion));
 
   const totalQuestions = questions.length;
-  const totalConfidence = Object.values(confidenceById).reduce((acc, confidence) => acc + confidence, 0);
+  // Over the loaded list, as "/ N" is. confidenceById can also hold a question served later.
+  const totalConfidence = questions.reduce((acc, q) => acc + (confidenceById[q.id] ?? 0), 0);
   const neededConfidence = totalQuestions * 3;
   const confidencePct = neededConfidence > 0 ? Math.min((totalConfidence / neededConfidence) * 100, 100) : 0;
 
@@ -632,9 +667,9 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                 <>
                   <p className="study-correct-sub">How confident were you? (Previous: {confidenceById[currentQuestion.id] ?? currentQuestion.last_confidence})</p>
                   <div className="study-confidence-btns">
-                    <button className="study-confidence-btn low" onClick={() => rateConfidence(1)} disabled={confidenceSaving}>Low</button>
-                    <button className="study-confidence-btn medium" onClick={() => rateConfidence(2)} disabled={confidenceSaving}>Medium</button>
-                    <button className="study-confidence-btn high" onClick={() => rateConfidence(3)} disabled={confidenceSaving}>High</button>
+                    <button className="study-confidence-btn low" onClick={(e) => rateConfidence(1, e.currentTarget)} disabled={confidenceSaving}>Low</button>
+                    <button className="study-confidence-btn medium" onClick={(e) => rateConfidence(2, e.currentTarget)} disabled={confidenceSaving}>Medium</button>
+                    <button className="study-confidence-btn high" onClick={(e) => rateConfidence(3, e.currentTarget)} disabled={confidenceSaving}>High</button>
                   </div>
                   {confidenceError && <p className="study-save-error" role="alert">{confidenceError}</p>}
                 </>
@@ -704,8 +739,8 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
                   <button className="study-btn-danger" onClick={deleteQuestion}>Delete</button>
                 )}
                 {isAdmin && !generationPaused && (
-                  <button className="study-btn-danger" onClick={deleteThenGenerate} disabled={generatingQuestion}>
-                    {generatingQuestion ? 'Working…' : 'Replace'}
+                  <button className="study-btn-danger" onClick={deleteThenGenerate} disabled={generatingQuestion || replacingId === currentQuestion.id}>
+                    {generatingQuestion || replacingId === currentQuestion.id ? 'Working…' : 'Replace'}
                   </button>
                 )}
                 {!currentQuestion.youtube_link && (
