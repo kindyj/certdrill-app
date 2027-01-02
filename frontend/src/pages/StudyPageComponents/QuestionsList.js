@@ -4,6 +4,7 @@ import GenerateButtons from './GenerateButtons';
 import FreeTextAnswerForm from './FreeTextAnswerForm';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
 import { useRoles } from '../../context/RolesContext';
+import { readJson } from '../../api/readJson';
 import { settleWrite } from '../../api/settleWrite';
 import { isAllowanceSpent, isLimited, readDailyLimit } from '../../api/subscription';
 import UpgradePrompt from '../../components/UpgradePrompt';
@@ -18,13 +19,16 @@ const utcDay = (date) => Math.floor(new Date(date).getTime() / 86400000);
 const answeredThisUtcDay = (question) => utcDay(question.last_answered_at) === utcDay(new Date());
 
 function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode, onGenerateQuestion, generatingQuestion,
-  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading,
+  isAdmin, onBatchGenerate, batchGenerating, batchProgress, goalPace, questionsLoading, loadFailed,
   onLimitReached, onQuestionsRead }) {
   const { authFetch } = useAuthFetch();
   const { generationPaused, paywall } = useRoles();
   const limited = isLimited(paywall);
   const allowanceSpent = isAllowanceSpent(paywall);
   const [loadingNext, setLoadingNext] = useState(false);
+  // The next question was asked for and did not arrive, which says nothing about whether
+  // the topic has more. Cleared when a new list or domain takes the card's place.
+  const [nextNotLoaded, setNextNotLoaded] = useState(false);
   const prefetchRef = useRef(null);
   const [currentQuestion, setRandomQuestion] = useState(null);
   const [selectedAnswer, setSelectedAnswer] = useState('');
@@ -77,6 +81,11 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     };
   };
 
+  // Changes the question on the card, if it is still the one the change is for.
+  const updateCard = (id, change) => {
+    setRandomQuestion(prev => (prev?.id === id ? { ...prev, ...change } : prev));
+  };
+
   // A question ready for the card, with its options in random order.
   const prepareQuestion = (question) => {
     const parsed = parseQuestion(question);
@@ -89,6 +98,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     questionsRef.current = questions;
     prefetchRef.current = null;
     setLoadingNext(false);
+    setNextNotLoaded(false);
     if (questions && questions.length > 0) {
       setRandomQuestion(parseQuestion(questions[0]));
       setIsAnswerVisible(false);
@@ -115,9 +125,15 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setAdminError(null);
   }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Another topic or domain takes the card away, and the typed answer's score with it. A
+  // reload of the same topic's list does not.
   useEffect(() => {
-    if (selectedDomain) { questionLoadRef.current += 1; setRandomQuestion(null); prefetchRef.current = null; }
-  }, [selectedDomain]);
+    questionLoadRef.current += 1;
+    setRandomQuestion(null);
+    setSimilarity(null);
+    setNextNotLoaded(false);
+    prefetchRef.current = null;
+  }, [selectedDomain, selectedTopic]);
 
   if (!currentQuestion) {
     if (questionsLoading || loadingNext) {
@@ -125,6 +141,15 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         <div className="study-empty">
           <span className="study-empty-icon">⏳</span>
           <p className="study-empty-text">Loading questions…</p>
+        </div>
+      );
+    }
+    // Generate is for a topic that has run out, which is not known here, so it is not offered.
+    if (nextNotLoaded || loadFailed) {
+      return (
+        <div className="study-empty">
+          <span className="study-empty-icon">⚠️</span>
+          <p className="study-empty-text">The next question could not be loaded. Reload the page to try again.</p>
         </div>
       );
     }
@@ -199,11 +224,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         return;
       }
       const data = result.data;
-      setRandomQuestion(prev => ({
-        ...prev,
+      updateCard(currentQuestion.id, {
         youtube_link: data.youtube_link,
         short_youtube_video: data.short_youtube_video,
-      }));
+      });
       // Alert when the main video link is still missing after the fetch.
       if (!data.youtube_link) {
         alert('No YouTube video found for this question.');
@@ -236,7 +260,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         setAdminError(result.message);
         return;
       }
-      setRandomQuestion(prev => ({ ...prev, correct_answer: result.data.correct_answer }));
+      updateCard(currentQuestion.id, { correct_answer: result.data.correct_answer });
       setValidityResult(prev => ({ ...prev, _answerUpdated: true }));
     } catch (err) {
       console.error('Update answer failed:', err);
@@ -264,7 +288,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       const data = result.data;
       setValidityResult(data);
       if (!data.deleted) {
-        setRandomQuestion(prev => ({ ...prev, last_validated: new Date().toISOString() }));
+        updateCard(currentQuestion.id, { last_validated: new Date().toISOString() });
       }
     } catch (err) {
       console.error('Validity check failed:', err);
@@ -378,12 +402,13 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     const url = isRandomMode
       ? `${process.env.REACT_APP_API_URL}/api/questions/random`
       : `${process.env.REACT_APP_API_URL}/api/questions/${selectedTopic}`;
-    authFetch(url)
-      .then(res => res.json())
+    const load = questionLoadRef.current;
+    readJson(authFetch(url))
       .then(data => {
-        if (!data?.[0]) return;
+        if (questionLoadRef.current !== load || !data?.[0]) return;
         prefetchRef.current = { question: prepareQuestion(data[0]), allQuestions: data };
       })
+      // Nothing was fetched ahead, so Next Question makes its own request.
       .catch(() => {});
   };
 
@@ -427,19 +452,22 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
           if (questionLoadRef.current === load) onLimitReached(limit);
           return;
         }
-        const data = await res.json();
+        const data = await readJson(res);
         onQuestionsRead?.();
         // The learner has moved to another topic: this list is not for the card any more.
         if (questionLoadRef.current !== load) return;
-        setRandomQuestion(prepareQuestion(data[0]));
+        // An empty list is not a failure: the card stays empty and the page says so.
+        if (data[0]) setRandomQuestion(prepareQuestion(data[0]));
       })
-      .catch((err) => console.error('Error fetching questions:', err))
+      .catch((err) => {
+        console.error('Error fetching questions:', err);
+        if (questionLoadRef.current === load) setNextNotLoaded(true);
+      })
       .finally(() => { if (questionLoadRef.current === load) setLoadingNext(false); });
   };
 
   // Whether the topic has nothing new for the learner. A limited user is sent one question at
   // a time, and one they have already answered today only when there is no new one to send.
-  // The list is empty while another topic loads, with the last topic's question on the card.
   const nothingNew = questions.length > 0 && (limited
     ? answeredThisUtcDay(currentQuestion)
     : questions.every(q => new Date(q.last_answered_at) > new Date('1970-01-02') || localAnsweredIds.has(q.id)));

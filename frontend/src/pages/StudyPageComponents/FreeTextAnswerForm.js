@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
 import { settleWrite } from '../../api/settleWrite';
 
@@ -8,6 +8,14 @@ function FreeTextAnswerForm({ correctAnswer, onDone, disabled }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
+
+  // The form is mounted for one question. A check that finishes after that question has left
+  // the card is dropped: its score must not reach the question that took its place.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const similarityLabel = result !== null
     ? result >= 0.9 ? 'high' : result >= 0.6 ? 'medium' : 'low'
@@ -36,6 +44,7 @@ function FreeTextAnswerForm({ correctAnswer, onDone, disabled }) {
         'Your answer could not be checked.'
       );
       clearTimeout(timeoutId);
+      if (!mountedRef.current) return;
       if (!outcome.ok) {
         setError(outcome.message);
         return;

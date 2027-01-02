@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useIsAuthenticated } from '@azure/msal-react';
 import { useAuthFetch } from '../hooks/useAuthFetch';
+import { readJson } from '../api/readJson';
 import { parsePaywall } from '../api/subscription';
 
 const PAYWALL_OFF = { enabled: false };
@@ -13,8 +14,8 @@ const RolesContext = createContext({
 
 // The Profile page counts days in the time zone saved on the user. GET /api/me
 // returns the saved zone (null until one is saved); save the browser's zone when
-// it differs. A response without the field (an error, or a backend that predates
-// it) saves nothing. If the save fails, the next signed-in page load tries again.
+// it differs. A response without the field (a backend that predates it) saves nothing.
+// If the save fails, the next signed-in page load tries again.
 function saveTimeZoneIfChanged(authFetch, me) {
   if (me.timeZone === undefined) return;
   const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -31,7 +32,9 @@ export function RolesProvider({ children }) {
   const isAuthenticated = useIsAuthenticated();
   const [roles, setRoles] = useState([]);
   // Site-wide kill switch, from GET /api/me. Defaults to false so a failed fetch
-  // leaves the UI as it is today rather than falsely claiming a pause.
+  // leaves the UI as it is today rather than falsely claiming a pause. Study's Replace
+  // button, which deletes before it generates, stays hidden after a failed fetch all the
+  // same: it also needs the admin role, and that comes from the same response.
   const [generationPaused, setGenerationPaused] = useState(false);
   const [loading, setLoading] = useState(true);
   // From GET /api/me: the paywall state (parsePaywall describes it) and the user's plan,
@@ -61,13 +64,12 @@ export function RolesProvider({ children }) {
     }
     setLoading(true);
     const read = ++readRef.current;
-    authFetch(`${process.env.REACT_APP_API_URL}/api/me`)
-      .then(async (r) => {
-        const d = await r.json();
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/me`))
+      .then((d) => {
         setRoles(d.roles || []);
         setGenerationPaused(!!d.generationPaused);
         if (read === readRef.current) {
-          setPaywall(r.ok === false ? null : parsePaywall(d));
+          setPaywall(parsePaywall(d));
           setPlan(d.plan ?? null);
           setMeRead(true);
         }
@@ -75,6 +77,7 @@ export function RolesProvider({ children }) {
         saveTimeZoneIfChanged(authFetch, d);
       })
       .catch(() => {
+        // No role is granted: roles stay empty, as they were before the read.
         if (read === readRef.current) {
           setPaywall(null);
           setMeRead(true);

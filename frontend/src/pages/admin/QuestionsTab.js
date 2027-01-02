@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 
 function EditModal({ question, onSave, onClose }) {
   const { authFetch } = useAuthFetch();
@@ -185,8 +186,8 @@ function DeficitSection() {
   const load = () => {
     if (data) { setOpen(true); return; }
     setLoading(true);
-    authFetch(`${process.env.REACT_APP_API_URL}/api/admin/questions/deficit`)
-      .then(r => r.json())
+    setError(null);
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/admin/questions/deficit`))
       .then(d => { setData(d); setOpen(true); setLoading(false); })
       .catch(err => { setError(err.message); setLoading(false); });
   };
@@ -286,8 +287,7 @@ export default function QuestionsTab() {
     if (debouncedSearch) params.set('search', debouncedSearch);
     if (sortKey) { params.set('sort', sortKey); params.set('dir', sortDir); }
     if (missingOnly) params.set('missing', 'true');
-    authFetch(`${process.env.REACT_APP_API_URL}/api/admin/questions?${params}`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/admin/questions?${params}`))
       .then(data => {
         setQuestions(data.questions || []);
         setTotal(data.total || 0);
@@ -405,7 +405,7 @@ export default function QuestionsTab() {
                   </td>
                 </tr>
               ))}
-              {!loading && questions.length === 0 && (
+              {!loading && !error && questions.length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', color: 'var(--color-text-subtle)', padding: '1.5rem' }}>
                     {debouncedSearch ? 'No questions match your search.' : 'No questions found.'}

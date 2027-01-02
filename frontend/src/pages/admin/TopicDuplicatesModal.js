@@ -1,6 +1,7 @@
 // frontend/src/pages/admin/TopicDuplicatesModal.js
 import { useState, useEffect } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 
 export default function TopicDuplicatesModal({ onClose, onMerge }) {
   const { authFetch } = useAuthFetch();
@@ -9,8 +10,7 @@ export default function TopicDuplicatesModal({ onClose, onMerge }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/admin/topics/duplicates`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/admin/topics/duplicates`))
       .then(data => { setPairs(data); setLoading(false); })
       .catch(err => { setError(err.message); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

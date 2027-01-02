@@ -50,7 +50,7 @@ const newLabGuide = require('./newLabGuide');
 const newQuestion = require('./newQuestion');
 const similarity = require('./similarity');
 const adminTopicsMerge = require('./adminTopicsMerge');
-const { PAUSE_ENV } = require('../functions/generationPause');
+const { PAUSE_ENV, TOPIC_PAUSED_MESSAGE } = require('../functions/generationPause');
 const { PAYWALL_ENV } = require('../functions/paywallSwitch');
 
 // ---- stateful fake pool -------------------------------------------------------------------
@@ -263,6 +263,36 @@ test('topic generation charges a created topic', async () => {
   assert.equal(r.status, 200);
   assert.equal(r.body.newTopic.name, 'Brand New');
   assert.equal(rows('topic-created', 'topic_generation'), 1);
+});
+
+test('a paused topic request is a free 503: no query by the route, no model call, no topic', async () => {
+  model.reply = { officialName: 'While Paused', belongsInThisGroup: true };
+  embed = async () => { paid.embeddings++; return [0, 1, 0]; };
+  const before = { responses: paid.responses, embeddings: paid.embeddings };
+  const query = pool.query;
+  const seen = [];
+  pool.query = (text, params) => { seen.push(text); return query(text, params); };
+  process.env[PAUSE_ENV] = 'true';
+  let last;
+  try {
+    for (let i = 0; i < 2; i++) {
+      last = await post('/api/topics/chatgpt', 'topic-paused', { topicName: 'While Paused', groupId: 2, groupName: 'AWS' });
+      assert.equal(last.status, 503);
+      assert.deepEqual(last.body, { error: TOPIC_PAUSED_MESSAGE, code: 'generation_paused' });
+    }
+  } finally {
+    delete process.env[PAUSE_ENV];
+    pool.query = query;
+  }
+  assert.equal(paid.responses - before.responses, 0, 'no model call');
+  assert.equal(paid.embeddings - before.embeddings, 0, 'no embedding');
+  assert.deepEqual(seen.filter((sql) => /\btopics\b|\bfeedback\b/i.test(sql)), [], 'the route neither read nor wrote a topic');
+  assert.equal(rows('topic-paused', 'topic_generation'), 0, 'the quota row is given back');
+  assert.equal(last.remaining, String(30 - 1), 'the limiter gave the first hit back');
+
+  const resumed = await post('/api/topics/chatgpt', 'topic-paused', { topicName: 'While Paused', groupId: 2, groupName: 'AWS' });
+  assert.equal(resumed.status, 200, 'switched off, the same request creates the topic');
+  assert.equal(rows('topic-paused', 'topic_generation'), 1);
 });
 
 // ---- compute-similarity --------------------------------------------------------------------

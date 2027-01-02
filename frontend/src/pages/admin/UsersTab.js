@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuthFetch } from '../../hooks/useAuthFetch';
+import { readJson } from '../../api/readJson';
 import { settleWrite } from '../../api/settleWrite';
 
 const ROLES = ['admin', 'beta_tester'];
@@ -13,8 +14,7 @@ export default function UsersTab() {
   const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
-    authFetch(`${process.env.REACT_APP_API_URL}/api/admin/users`)
-      .then(res => res.json())
+    readJson(authFetch(`${process.env.REACT_APP_API_URL}/api/admin/users`))
       .then(data => { setUsers(data); setLoading(false); })
       .catch(err => { console.error(err); setError('Failed to load users.'); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
