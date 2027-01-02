@@ -81,6 +81,11 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     };
   };
 
+  // Changes the question on the card, if it is still the one the change is for.
+  const updateCard = (id, change) => {
+    setRandomQuestion(prev => (prev?.id === id ? { ...prev, ...change } : prev));
+  };
+
   // A question ready for the card, with its options in random order.
   const prepareQuestion = (question) => {
     const parsed = parseQuestion(question);
@@ -120,10 +125,12 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
     setAdminError(null);
   }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Another topic or domain takes the card away. A reload of the same topic's list does not.
+  // Another topic or domain takes the card away, and the typed answer's score with it. A
+  // reload of the same topic's list does not.
   useEffect(() => {
     questionLoadRef.current += 1;
     setRandomQuestion(null);
+    setSimilarity(null);
     setNextNotLoaded(false);
     prefetchRef.current = null;
   }, [selectedDomain, selectedTopic]);
@@ -217,11 +224,10 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         return;
       }
       const data = result.data;
-      setRandomQuestion(prev => ({
-        ...prev,
+      updateCard(currentQuestion.id, {
         youtube_link: data.youtube_link,
         short_youtube_video: data.short_youtube_video,
-      }));
+      });
       // Alert when the main video link is still missing after the fetch.
       if (!data.youtube_link) {
         alert('No YouTube video found for this question.');
@@ -254,7 +260,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
         setAdminError(result.message);
         return;
       }
-      setRandomQuestion(prev => ({ ...prev, correct_answer: result.data.correct_answer }));
+      updateCard(currentQuestion.id, { correct_answer: result.data.correct_answer });
       setValidityResult(prev => ({ ...prev, _answerUpdated: true }));
     } catch (err) {
       console.error('Update answer failed:', err);
@@ -282,7 +288,7 @@ function QuestionsList({ questions, selectedTopic, selectedDomain, isRandomMode,
       const data = result.data;
       setValidityResult(data);
       if (!data.deleted) {
-        setRandomQuestion(prev => ({ ...prev, last_validated: new Date().toISOString() }));
+        updateCard(currentQuestion.id, { last_validated: new Date().toISOString() });
       }
     } catch (err) {
       console.error('Validity check failed:', err);
