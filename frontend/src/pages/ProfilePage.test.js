@@ -233,3 +233,79 @@ test.each([
   // The figures are their own request, and they did load.
   expect(figures(view.container)).toEqual(['0', '0%', '0', '0', '0']);
 });
+
+describe('two quick changes of the reminder time', () => {
+  const SAVED = [200, { ok: true }];
+  const FAILED = [500, { error: 'Database error.' }];
+  const NOT_SAVED = 'The reminder time was not saved. Please try again.';
+
+  // Changes the hour from 8 to 18 and at once to 19, with both saves still unanswered.
+  async function changeTwice() {
+    existing = true;
+    const first = deferred();
+    const second = deferred();
+    serve({ 'POST /api/push/subscribe': [() => first.promise, () => second.promise] });
+    view = await render(<ProfilePage />);
+    const hourSelect = () => find(view.container, '.profile-page select');
+    await changeValue(hourSelect(), '18');
+    await changeValue(hourSelect(), '19');
+    expect(sent('POST /api/push/subscribe').map((call) => call.body.notifyHour)).toEqual([18, 19]);
+    const answer = async (save, [status, body]) => {
+      save.resolve(await reply(status, body));
+      await settle();
+    };
+    return { first, second, answer, hour: () => hourSelect().value };
+  }
+
+  test('the first fails after the second has saved: the select keeps the second', async () => {
+    const { first, second, answer, hour } = await changeTwice();
+    await answer(second, SAVED);
+    await answer(first, FAILED);
+    expect(hour()).toBe('19');
+    expect(text(view.container)).not.toContain(NOT_SAVED);
+  });
+
+  test('the first fails before the second is answered: the select waits for the second', async () => {
+    const { first, second, answer, hour } = await changeTwice();
+    await answer(first, FAILED);
+    expect(hour()).toBe('19');
+    expect(text(view.container)).not.toContain(NOT_SAVED);
+    await answer(second, FAILED);
+    expect(hour()).toBe('8');
+    expect(text(view.container)).toContain(NOT_SAVED);
+  });
+
+  test('the first saves and then the second fails: the select goes to the first', async () => {
+    const { first, second, answer, hour } = await changeTwice();
+    await answer(first, SAVED);
+    expect(hour()).toBe('19');
+    await answer(second, FAILED);
+    expect(hour()).toBe('18');
+    expect(text(view.container)).toContain(NOT_SAVED);
+  });
+
+  test('the second fails and then the first saves: the select goes to the first', async () => {
+    const { first, second, answer, hour } = await changeTwice();
+    await answer(second, FAILED);
+    expect(hour()).toBe('8');
+    await answer(first, SAVED);
+    expect(hour()).toBe('18');
+    expect(text(view.container)).toContain(NOT_SAVED);
+  });
+
+  test('both save and the first is answered last: the select keeps the second', async () => {
+    const { first, second, answer, hour } = await changeTwice();
+    await answer(second, SAVED);
+    await answer(first, SAVED);
+    expect(hour()).toBe('19');
+  });
+});
+
+test('turning reminders on with no response leaves them off and says so', async () => {
+  serve({ 'POST /api/push/subscribe': [() => networkError()] });
+  view = await render(<ProfilePage />);
+  const c = view.container;
+  await click(button(c, 'Enable daily reminders'));
+  expect(text(c)).toContain('Daily reminders were not turned on. Please try again.');
+  expect(text(c)).not.toContain('Remind me at');
+});

@@ -361,3 +361,20 @@ test('a question whose reads all succeed shows no load failure, even after one w
   expect(text(c)).toContain(NO_COMMENTS);
   expect(find(c, '.further-docs input[type="checkbox"]').checked).toBe(true);
 });
+
+test('a vote that gets no response is taken back and the user is told', async () => {
+  serve({ 'POST /api/video-ratings': [() => networkError()] });
+  const c = await show();
+  await click(button(c, '👍'));
+  expect(window.alert).toHaveBeenCalledWith('Your vote was not saved. Please try again.');
+  expect(find(c, '.further-vote-score').textContent).toBe('0');
+  expect(button(c, '👍').className).not.toContain('active');
+});
+
+test('a comment delete that gets no response leaves the comment and tells the user', async () => {
+  serve({ 'DELETE /api/comments/5': [() => networkError()] });
+  const c = await show();
+  await click(button(c, 'Delete'));
+  expect(window.alert).toHaveBeenCalledWith('The comment was not deleted. Please try again.');
+  expect(text(c)).toContain('Port 443 is also used by QUIC.');
+});
